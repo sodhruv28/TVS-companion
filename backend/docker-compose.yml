@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: iqube
+      POSTGRES_PASSWORD: iqube_dev_password
+      POSTGRES_DB: iqube
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iqube -d iqube"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://iqube:iqube_dev_password@db:5432/iqube
+      JWT_SECRET: change-me-in-production-at-least-32-chars
+      OWNER_USERNAME: owner
+      OWNER_PASSWORD: change-me-now
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:
