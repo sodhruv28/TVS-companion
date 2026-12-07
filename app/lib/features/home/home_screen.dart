@@ -90,6 +90,7 @@ class HomeScreen extends ConsumerWidget {
           children: [
             IQubeScreenHeader(
               title: 'My iQube',
+              leading: const IQubeLogo(size: 34),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

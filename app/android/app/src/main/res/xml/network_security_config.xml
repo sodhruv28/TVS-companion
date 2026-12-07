@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
-    <!-- Allow cleartext only to loopback for USB adb reverse local testing -->
+    <!-- Allow cleartext only to local dev hosts (USB loopback + current Wi-Fi LAN IP) -->
     <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.29.235</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
     </domain-config>

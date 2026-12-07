@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- On Android 12+ (API 31+), the system splash screen already renders the app icon,
+     so LaunchTheme uses only the solid matching background to avoid a second flash. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/iqube_logo_bg" />
+</layer-list>

@@ -49,6 +49,7 @@ class MapsNavigationParser {
     String text,
     String trip, {
     DateTime? arrival,
+    String? iconArrowHint,
   }) {
     int? metres;
     final words = <String>[];
@@ -65,11 +66,21 @@ class MapsNavigationParser {
       if (rest.isNotEmpty) words.add(rest);
     }
 
-    final instruction = words.join(' ');
-    if (instruction.isEmpty ||
-        RegExp(r'rerouting|gps signal|searching', caseSensitive: false)
-            .hasMatch(instruction)) {
+    var instruction = words.join(' ');
+    if (RegExp(r'rerouting|gps signal|searching', caseSensitive: false)
+        .hasMatch(instruction)) {
       return null;
+    }
+
+    final normalizedHint = iconArrowHint?.trim();
+    final hasHint = normalizedHint != null && normalizedHint.isNotEmpty;
+    final hadOriginalWords = instruction.isNotEmpty;
+    if (instruction.isEmpty) {
+      if (metres != null && hasHint) {
+        instruction = _fallbackInstruction(trip) ?? 'Next turn';
+      } else {
+        return null;
+      }
     }
 
     final lines = trip.split('\n');
@@ -82,16 +93,52 @@ class MapsNavigationParser {
     );
     final left = _distance.firstMatch(tripLine);
 
+    final textManeuver = maneuverFor(instruction);
+    final allowHintFallback =
+        textManeuver == 21 && !(hadOriginalWords && _explicitStraight(instruction));
+    final resolvedManeuver = (allowHintFallback && hasHint)
+        ? (maneuverFromHint(normalizedHint) ?? textManeuver)
+        : textManeuver;
+
     return NavStep(
       metresToTurn: metres ?? 0,
       instruction: instruction,
-      maneuver: clusterArrow(maneuverFor(instruction)),
+      maneuver: clusterArrow(resolvedManeuver),
       minutesLeft: _minutes(tripLine) ??
           _minutesUntil(arrival) ??
           _minutesUntil(_eta(tripLine)),
       metresLeft: left == null ? null : _metres(left),
     );
   }
+
+  static String? _fallbackInstruction(String trip) {
+    for (final raw in trip.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (_minutes(line) != null || _eta(line) != null) continue;
+      return line;
+    }
+    return null;
+  }
+
+  static bool _explicitStraight(String instruction) {
+    final s = instruction.toLowerCase();
+    return s.contains('straight') ||
+        s.contains('continue') ||
+        s.contains('head ');
+  }
+
+  static int? maneuverFromHint(String hint) => switch (hint.toLowerCase()) {
+        'left' => 0,
+        'sharp_left' => 1,
+        'slight_left' => 2,
+        'right' => 3,
+        'sharp_right' => 4,
+        'slight_right' => 5,
+        'uturn' || 'u_turn' => 41,
+        'straight' => 21,
+        _ => null,
+      };
 
   static RegExpMatch? _leadingDistance(String s) {
     final m = _distance.firstMatch(s);

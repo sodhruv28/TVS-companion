@@ -5,6 +5,7 @@ import 'package:iqube_companion/core/geo_utils.dart';
 import 'package:iqube_companion/data/services/bluetooth_service.dart';
 import 'package:iqube_companion/data/services/cluster_relay_service.dart';
 import 'package:iqube_companion/data/services/location_service.dart';
+import 'package:iqube_companion/data/services/maps_navigation_parser.dart';
 import 'package:iqube_companion/data/services/notification_service.dart';
 import 'package:iqube_companion/data/services/tvs_frame_parser.dart';
 
@@ -130,6 +131,30 @@ void main() {
         next15min: const [0.0, 0.3, 0.0],
       ),
       15,
+    );
+  });
+
+  test('Replays active Google Maps step with arrowHint when BLE connects', () async {
+    relay.handleClusterNotificationEvent({
+      'package': 'com.google.android.apps.maps',
+      'title': '300 m',
+      'text': 'Outer Ring Rd',
+      'subText': '6 min (2.0 km)',
+      'arrowHint': 'left',
+    });
+    expect(bt.sentFrames, isEmpty);
+
+    relay.setBleConnected(true);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+
+    final navText = bt.sentFrames.where((f) => f[1] == TvsDataId.navigationData1);
+    final navCtrl = bt.sentFrames.where((f) => f[1] == TvsDataId.navigationControl);
+    expect(navText.length, 1);
+    expect(navCtrl.length, 1);
+    // maneuver byte sits at index 2 + 7 = 9, XORed with 0xEB
+    expect(
+      navCtrl.first[9] ^ TvsDataId.phonePayloadXor,
+      MapsNavigationParser.clusterArrow(0),
     );
   });
 }

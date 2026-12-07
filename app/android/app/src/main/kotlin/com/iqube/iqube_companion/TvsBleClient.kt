@@ -14,9 +14,13 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 object TvsBleHolder {
     @Volatile
@@ -43,8 +47,15 @@ class TvsBleClient(private val context: Context) {
         private const val WRITE_SHORT = "5352"
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val XOR_KEY = 0xEB
+        private const val REQUESTED_MTU = 512
+        private const val DISCOVERY_FALLBACK_MS = 2500L
+        private const val MAX_DISCOVERY_RETRIES = 3
         private const val OP_TIMEOUT_MS = 2500L
         private const val MAX_QUEUE_SIZE = 24
+        private val TVS_HANDSHAKE_KEY = byteArrayOf(
+            0x7A, 0xA3.toByte(), 0x20, 0x4D, 0x16, 0x1D, 0xB5.toByte(), 0x25,
+            0xF4.toByte(), 0xEB.toByte(), 0x20, 0x4F, 0xBC.toByte(), 0xD7.toByte(), 0x3D, 0xD4.toByte()
+        )
     }
 
     private sealed class GattOp {
@@ -58,7 +69,8 @@ class TvsBleClient(private val context: Context) {
             val gatt: BluetoothGatt,
             val characteristic: BluetoothGattCharacteristic,
             val frame: ByteArray,
-            val isHeartbeat: Boolean
+            val isHeartbeat: Boolean,
+            val allowPreReady: Boolean = false
         ) : GattOp()
     }
 
@@ -66,15 +78,31 @@ class TvsBleClient(private val context: Context) {
     private val opQueue = ArrayDeque<GattOp>()
     private var opInFlight = false
 
+    @Volatile
     private var gatt: BluetoothGatt? = null
+    @Volatile
     private var writeChar: BluetoothGattCharacteristic? = null
     private var connectedAddress: String? = null
     private var desiredAddress: String? = null
+    @Volatile
     private var isConnected = false
     private var userDisconnected = false
+    private var discoveryStarted = false
+    private var discoveryAttempts = 0
     private var reconnectAttempts = 0
     private var lastNotifBattery: Int? = null
     private var lastNotifDte: Double? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val discoveryFallbackRunnable = Runnable {
+        val current = gatt ?: return@Runnable
+        startDiscovery(current)
+    }
+
+    private val discoveryRetryRunnable = Runnable {
+        val current = gatt ?: return@Runnable
+        startDiscovery(current)
+    }
 
     private val opTimeoutRunnable = Runnable {
         opInFlight = false
@@ -205,9 +233,14 @@ class TvsBleClient(private val context: Context) {
     private fun closeCurrentGatt(emitDisconnect: Boolean) {
         handler.removeCallbacks(heartbeatRunnable)
         handler.removeCallbacks(opTimeoutRunnable)
+        handler.removeCallbacks(discoveryFallbackRunnable)
+        handler.removeCallbacks(discoveryRetryRunnable)
         opQueue.clear()
         opInFlight = false
+        discoveryStarted = false
+        discoveryAttempts = 0
         isConnected = false
+        releaseWakeLock()
         lastNotifBattery = null
         lastNotifDte = null
         val addr = connectedAddress
@@ -289,7 +322,8 @@ class TvsBleClient(private val context: Context) {
             }
 
             is GattOp.WriteCharacteristic -> {
-                if (gatt !== next.gatt || writeChar !== next.characteristic || !isConnected) {
+                val ready = isConnected || next.allowPreReady
+                if (gatt !== next.gatt || writeChar !== next.characteristic || !ready) {
                     false
                 } else {
                     try {
@@ -352,34 +386,59 @@ class TvsBleClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) {
+                try {
+                    g.close()
+                } catch (_: Exception) {
+                }
+                return
+            }
             val addr = g.device?.address ?: connectedAddress
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                handler.postDelayed({
-                    if (gatt === g) {
-                        try {
-                            g.discoverServices()
-                        } catch (_: Exception) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    handler.post {
+                        emit(
+                            mapOf(
+                                "type" to "ble_link",
+                                "state" to "disconnected",
+                                "address" to addr,
+                                "status" to status,
+                                "error" to "GATT connect failed ($status)"
+                            )
+                        )
+                        closeCurrentGatt(emitDisconnect = false)
+                        if (!userDisconnected) {
+                            scheduleNativeReconnect()
                         }
                     }
-                }, 250L)
+                    return
+                }
+                handler.post {
+                    if (gatt !== g) return@post
+                    discoveryStarted = false
+                    discoveryAttempts = 0
+                    val mtuRequested = try {
+                        g.requestMtu(REQUESTED_MTU)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (mtuRequested) {
+                        handler.removeCallbacks(discoveryFallbackRunnable)
+                        handler.postDelayed(discoveryFallbackRunnable, DISCOVERY_FALLBACK_MS)
+                    } else {
+                        startDiscovery(g)
+                    }
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.post {
-                    handler.removeCallbacks(heartbeatRunnable)
-                    handler.removeCallbacks(opTimeoutRunnable)
-                    opQueue.clear()
-                    opInFlight = false
-                    isConnected = false
-                    lastNotifBattery = null
-                    lastNotifDte = null
-                    writeChar = null
-                    try {
-                        g.close()
-                    } catch (_: Exception) {
+                    if (gatt !== g) {
+                        try {
+                            g.close()
+                        } catch (_: Exception) {
+                        }
+                        return@post
                     }
-                    if (gatt === g) {
-                        gatt = null
-                        connectedAddress = null
-                    }
+                    closeCurrentGatt(emitDisconnect = false)
                     emit(
                         mapOf(
                             "type" to "ble_link",
@@ -396,7 +455,16 @@ class TvsBleClient(private val context: Context) {
         }
 
         @SuppressLint("MissingPermission")
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            handler.post {
+                if (g !== gatt) return@post
+                startDiscovery(g)
+            }
+        }
+
+        @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             val addr = g.device?.address ?: connectedAddress
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 emit(
@@ -414,14 +482,14 @@ class TvsBleClient(private val context: Context) {
                 return
             }
 
-            val svc = g.getService(SERVICE_UUID)
+            val svc = resolveIqubeService(g)
             if (svc == null) {
                 emit(
                     mapOf(
                         "type" to "ble_link",
                         "state" to "disconnected",
                         "address" to addr,
-                        "error" to "TVS telemetry service missing on this device"
+                        "error" to "TVS iQube telemetry service missing on this device"
                     )
                 )
                 handler.post {
@@ -431,25 +499,14 @@ class TvsBleClient(private val context: Context) {
                 return
             }
 
-            var notifyCh: BluetoothGattCharacteristic? = null
-            var writeCh: BluetoothGattCharacteristic? = null
-            for (c in svc.characteristics) {
-                val u = c.uuid.toString().lowercase()
-                if (u == NOTIFY_SHORT || u.startsWith("0000$NOTIFY_SHORT")) {
-                    notifyCh = c
-                }
-                if (u == WRITE_SHORT || u.startsWith("0000$WRITE_SHORT")) {
-                    writeCh = c
-                }
-            }
-
+            val (notifyCh, writeCh) = findIqubeCharacteristics(svc)
             if (notifyCh == null || writeCh == null) {
                 emit(
                     mapOf(
                         "type" to "ble_link",
                         "state" to "disconnected",
                         "address" to addr,
-                        "error" to "TVS notify/write characteristics missing"
+                        "error" to "TVS iQube notify/write characteristics missing"
                     )
                 )
                 handler.post {
@@ -460,6 +517,7 @@ class TvsBleClient(private val context: Context) {
             }
 
             handler.post {
+                if (gatt !== g) return@post
                 writeChar = writeCh
                 g.setCharacteristicNotification(notifyCh, true)
                 val cccd = notifyCh.getDescriptor(CCCD_UUID)
@@ -484,6 +542,7 @@ class TvsBleClient(private val context: Context) {
             status: Int
         ) {
             handler.post {
+                if (g !== gatt) return@post
                 handler.removeCallbacks(opTimeoutRunnable)
                 opInFlight = false
                 val addr = g.device?.address ?: connectedAddress
@@ -511,6 +570,7 @@ class TvsBleClient(private val context: Context) {
             status: Int
         ) {
             handler.post {
+                if (g !== gatt) return@post
                 handler.removeCallbacks(opTimeoutRunnable)
                 opInFlight = false
                 drainQueue()
@@ -522,6 +582,7 @@ class TvsBleClient(private val context: Context) {
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (g !== gatt) return
             @Suppress("DEPRECATION")
             val bytes = characteristic.value ?: return
             emitFrame(g.device?.address, bytes)
@@ -532,13 +593,102 @@ class TvsBleClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (g !== gatt) return
             emitFrame(g.device?.address, value)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startDiscovery(g: BluetoothGatt) {
+        if (gatt !== g || discoveryStarted) return
+        discoveryStarted = true
+        handler.removeCallbacks(discoveryFallbackRunnable)
+        handler.removeCallbacks(discoveryRetryRunnable)
+        val ok = try {
+            g.discoverServices()
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) {
+            discoveryStarted = false
+            if (discoveryAttempts++ < MAX_DISCOVERY_RETRIES) {
+                handler.postDelayed(discoveryRetryRunnable, 500L * discoveryAttempts)
+            } else {
+                emit(
+                    mapOf(
+                        "type" to "ble_link",
+                        "state" to "disconnected",
+                        "address" to (g.device?.address ?: connectedAddress),
+                        "error" to "Service discovery did not start"
+                    )
+                )
+                closeCurrentGatt(emitDisconnect = false)
+                scheduleNativeReconnect()
+            }
+        }
+    }
+
+    /**
+     * Resolve TVS iQube SmartXonnect GATT service:
+     * 1. Exact primary SmartXonnect UUID (`5456534d-...`): require both 5352 & 5354 (fail hard if partial).
+     * 2. Fallback only when the primary UUID is absent (e.g. U388/newer EV cluster revisions)
+     *    to a service exposing both `5352` and `5354`.
+     */
+    private fun resolveIqubeService(g: BluetoothGatt): android.bluetooth.BluetoothGattService? {
+        val exact = g.getService(SERVICE_UUID)
+        if (exact != null) {
+            val (notifyCh, writeCh) = findIqubeCharacteristics(exact)
+            return if (notifyCh != null && writeCh != null) exact else null
+        }
+        return g.services?.firstOrNull { svc ->
+            val (notifyCh, writeCh) = findIqubeCharacteristics(svc)
+            notifyCh != null && writeCh != null
+        }
+    }
+
+    private fun findIqubeCharacteristics(
+        svc: android.bluetooth.BluetoothGattService
+    ): Pair<BluetoothGattCharacteristic?, BluetoothGattCharacteristic?> {
+        var notifyCh: BluetoothGattCharacteristic? = null
+        var writeCh: BluetoothGattCharacteristic? = null
+        for (c in svc.characteristics) {
+            val u = c.uuid.toString().lowercase()
+            if (u == NOTIFY_SHORT || u.startsWith("0000$NOTIFY_SHORT")) {
+                notifyCh = c
+            }
+            if (u == WRITE_SHORT || u.startsWith("0000$WRITE_SHORT")) {
+                writeCh = c
+            }
+        }
+        return Pair(notifyCh, writeCh)
+    }
+
+    private fun acquireWakeLock() {
+        val pm = context.getSystemService(PowerManager::class.java) ?: return
+        val wl = wakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iqube:ble_link").apply {
+            setReferenceCounted(false)
+        }.also { wakeLock = it }
+        if (!wl.isHeld) {
+            try {
+                wl.acquire(4L * 60L * 60L * 1000L) // 4h safety cap
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
         }
     }
 
     private fun onReadyToStream(address: String?) {
         isConnected = true
         reconnectAttempts = 0
+        acquireWakeLock()
         handler.removeCallbacks(reconnectRunnable)
         emit(
             mapOf(
@@ -554,6 +704,7 @@ class TvsBleClient(private val context: Context) {
     }
 
     private fun emitFrame(address: String?, bytes: ByteArray) {
+        maybeRespondToChallenge(bytes)
         updateNativeNotificationFromFrame(bytes)
         val list = bytes.map { it.toInt() and 0xFF }
         emit(
@@ -563,6 +714,49 @@ class TvsBleClient(private val context: Context) {
                 "bytes" to list
             )
         )
+    }
+
+    /**
+     * Answers SmartXonnect/U388 cluster challenge frames (`0x9B 0xF2` or `0x9A 0xF2`)
+     * with the expected `0x9A 0xF1` AES-128-CTR response.
+     */
+    private fun maybeRespondToChallenge(bytes: ByteArray) {
+        if (bytes.size < 18) return
+        val start = bytes[0].toInt() and 0xFF
+        val dataId = bytes[1].toInt() and 0xFF
+        if ((start != 0x9B && start != 0x9A) || dataId != 0xF2) return
+        val iv = bytes.copyOfRange(2, 18)
+        val encrypted = try {
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(TVS_HANDSHAKE_KEY, "AES"),
+                IvParameterSpec(iv)
+            )
+            cipher.doFinal(iv)
+        } catch (_: Exception) {
+            return
+        }
+        val response = ByteArray(20)
+        response[0] = 0x9A.toByte()
+        response[1] = 0xF1.toByte()
+        encrypted.copyInto(response, destinationOffset = 2)
+        response[19] = 0xFF.toByte()
+
+        handler.post {
+            val g = gatt ?: return@post
+            val ch = writeChar ?: return@post
+            opQueue.addFirst(
+                GattOp.WriteCharacteristic(
+                    gatt = g,
+                    characteristic = ch,
+                    frame = response,
+                    isHeartbeat = false,
+                    allowPreReady = true
+                )
+            )
+            drainQueue()
+        }
     }
 
     private fun updateNativeNotificationFromFrame(bytes: ByteArray) {

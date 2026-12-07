@@ -71,9 +71,12 @@ class ClusterRelayService {
       _lastSongLine = null;
       _sendCurrentSong();
       _startWeatherLoops();
+      if (enableNavigation) {
+        _replayCurrentNavIfFresh();
+      }
     } else {
       _stopWeatherLoops();
-      _stopNavLoop();
+      _stopNavLoop(clearStep: false);
     }
   }
 
@@ -194,6 +197,7 @@ class ClusterRelayService {
       arrival: countDown && when > 0
           ? DateTime.fromMillisecondsSinceEpoch(when)
           : null,
+      iconArrowHint: event['arrowHint'] as String?,
     );
     if (next == null) return;
 
@@ -203,7 +207,11 @@ class ClusterRelayService {
     if (changed) {
       _sendNavStep();
     }
-    _navTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+    _ensureNavTimer();
+  }
+
+  void _ensureNavTimer() {
+    _navTimer ??= Timer.periodic(const Duration(milliseconds: 1500), (_) {
       if (_navSeenAt != null &&
           DateTime.now().difference(_navSeenAt!) > const Duration(minutes: 1)) {
         _stopNavLoop();
@@ -211,6 +219,16 @@ class ClusterRelayService {
         _sendNavStep();
       }
     });
+  }
+
+  void _replayCurrentNavIfFresh() {
+    if (_activeNavStep == null || _navSeenAt == null) return;
+    if (DateTime.now().difference(_navSeenAt!) > const Duration(minutes: 1)) {
+      _activeNavStep = null;
+      return;
+    }
+    _sendNavStep();
+    _ensureNavTimer();
   }
 
   Future<void> _sendNavStep() async {
@@ -234,10 +252,13 @@ class ClusterRelayService {
     }
   }
 
-  void _stopNavLoop() {
+  void _stopNavLoop({bool clearStep = true}) {
     _navTimer?.cancel();
     _navTimer = null;
-    _activeNavStep = null;
+    if (clearStep) {
+      _activeNavStep = null;
+      _navSeenAt = null;
+    }
   }
 
   void _startWeatherLoops() {

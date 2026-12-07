@@ -349,6 +349,33 @@ class BluetoothScreen extends ConsumerWidget {
                           .setValue(AppConstants.keyBtBackgroundService, '$v');
                     },
                   ),
+                  if (bt.hasPairedScooter) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.bolt_rounded),
+                      title: const Text('Enable OS Auto-Wake for iQube'),
+                      subtitle: const Text(
+                        'Register paired iQube via Android CompanionDeviceService for instant wake-up',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        final ok = await ref
+                            .read(bluetoothControllerProvider.notifier)
+                            .enableCompanionPresence();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'iQube auto-wake registered with Android.'
+                                    : 'Could not register auto-wake (Android may not support it or dialog cancelled).',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -591,9 +618,16 @@ class BluetoothScreen extends ConsumerWidget {
             ...bt.bleScanResults.take(12).map((item) {
               return Card(
                 child: ListTile(
-                  leading: const Icon(Icons.bluetooth_searching),
+                  leading: Icon(
+                    item.isIqube
+                        ? Icons.electric_scooter_rounded
+                        : Icons.bluetooth_searching,
+                    color: item.isIqube ? cs.primary : null,
+                  ),
                   title: Text(item.name),
-                  subtitle: Text('${item.address} · ${item.rssi} dBm'),
+                  subtitle: Text(
+                    '${item.isIqube ? 'TVS iQube · ' : ''}${item.address} · ${item.rssi} dBm',
+                  ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

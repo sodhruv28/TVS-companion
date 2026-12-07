@@ -13,10 +13,11 @@ class AppConstants {
   static const String defaultUnits = 'km';
   static const int defaultReminderLeadDays = 7;
 
-  // Configured via --dart-define=API_URL=... for release; defaults to local/USB dev tunnel.
+  // Configured via --dart-define=API_URL=... for release; defaults to local/Wi-Fi dev host.
   static const String defaultServerUrl = String.fromEnvironment(
     'API_URL',
-    defaultValue: 'http://127.0.0.1:8000',
+    // defaultValue: 'http://127.0.0.1:8000',
+    defaultValue: 'http://192.168.29.235:8000',
   );
 
   // Live Battery & Range Estimator defaults (3.4 kWh TVS iQube)

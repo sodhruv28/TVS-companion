@@ -129,7 +129,7 @@ class ScooterBluetoothReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_iqube)
             .setContentTitle("$scooterName Connected")
             .setContentText("Tap to open iQube Cockpit and track your ride")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

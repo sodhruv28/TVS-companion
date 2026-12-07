@@ -31,11 +31,13 @@ class BleScanItem {
     required this.name,
     required this.address,
     required this.rssi,
+    this.isIqube = false,
   });
 
   final String name;
   final String address;
   final int rssi;
+  final bool isIqube;
 }
 
 class GattServiceInfo {
@@ -64,6 +66,7 @@ class ScooterBtEvent {
     this.address,
     this.name,
     this.rssi,
+    this.isIqube = false,
     this.enabled,
     this.bleState,
     this.error,
@@ -74,6 +77,7 @@ class ScooterBtEvent {
   final String? address;
   final String? name;
   final int? rssi;
+  final bool isIqube;
   final bool? enabled;
   final String? bleState; // connecting, connected, disconnected
   final String? error;
@@ -102,6 +106,7 @@ class ScooterBluetoothService {
         address: m['address'] as String?,
         name: m['name'] as String?,
         rssi: (m['rssi'] as num?)?.toInt(),
+        isIqube: m['isIqube'] == true,
         enabled: m['enabled'] as bool?,
         bleState: m['state'] as String?,
         error: m['error'] as String?,
@@ -173,6 +178,20 @@ class ScooterBluetoothService {
   Future<void> updateBackgroundStatus(String text) async {
     if (!Platform.isAndroid) return;
     await _method.invokeMethod<void>('updateBackgroundStatus', {'text': text});
+  }
+
+  Future<void> replayActiveNavigation() async {
+    if (!Platform.isAndroid) return;
+    await _method.invokeMethod<void>('replayActiveNavigation');
+  }
+
+  Future<bool> associateIqubeCompanion(String? address) async {
+    if (!Platform.isAndroid) return false;
+    return await _method.invokeMethod<bool>(
+          'associateIqubeCompanion',
+          {'address': address},
+        ) ??
+        false;
   }
 
   Future<bool> hasPermissions() async {

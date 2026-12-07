@@ -817,23 +817,20 @@ class ScooterBluetoothController extends Notifier<ScooterBluetoothState> {
       }
     });
 
+    final bt = ref.read(bluetoothServiceProvider);
     _eventSub?.cancel();
-    _eventSub =
-        ref.read(bluetoothServiceProvider).events.listen(_handleBtEvent);
+    _eventSub = bt.events.listen(_handleBtEvent);
     _clusterSub?.cancel();
-    _clusterSub = ref
-        .read(bluetoothServiceProvider)
-        .clusterNotificationEvents
-        .listen(
-          (ev) => ref
-              .read(clusterRelayServiceProvider)
-              .handleClusterNotificationEvent(ev),
-        );
+    _clusterSub = bt.clusterNotificationEvents.listen(
+      (ev) => ref
+          .read(clusterRelayServiceProvider)
+          .handleClusterNotificationEvent(ev),
+    );
     ref.onDispose(() {
       _reconnectTimer?.cancel();
       _eventSub?.cancel();
       _clusterSub?.cancel();
-      ref.read(bluetoothServiceProvider).stopBleScan();
+      bt.stopBleScan();
     });
 
     Future.microtask(refreshState);
@@ -990,6 +987,13 @@ class ScooterBluetoothController extends Notifier<ScooterBluetoothState> {
     state = state.copyWith(isScanning: false);
   }
 
+  Future<bool> enableCompanionPresence() async {
+    if (state.pairedAddress.isEmpty) return false;
+    return ref
+        .read(bluetoothServiceProvider)
+        .associateIqubeCompanion(state.pairedAddress);
+  }
+
   Future<GattInspectionResult> inspectDevice(String address) {
     return ref.read(bluetoothServiceProvider).inspectGattServices(address);
   }
@@ -1010,13 +1014,17 @@ class ScooterBluetoothController extends Notifier<ScooterBluetoothState> {
             : event.name!,
         address: event.address!,
         rssi: event.rssi ?? -99,
+        isIqube: event.isIqube,
       );
       if (idx >= 0) {
         list[idx] = item;
       } else {
         list.add(item);
       }
-      list.sort((a, b) => b.rssi.compareTo(a.rssi));
+      list.sort((a, b) {
+        if (a.isIqube != b.isIqube) return a.isIqube ? -1 : 1;
+        return b.rssi.compareTo(a.rssi);
+      });
       state = state.copyWith(bleScanResults: list);
       return;
     }
@@ -1025,6 +1033,7 @@ class ScooterBluetoothController extends Notifier<ScooterBluetoothState> {
       final ble = event.bleState ?? 'disconnected';
       if (ble == 'connected') {
         _reconnectAttempts = 0;
+        unawaited(ref.read(bluetoothServiceProvider).replayActiveNavigation());
       }
       ref
           .read(clusterRelayServiceProvider)

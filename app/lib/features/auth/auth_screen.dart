@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
+import '../../core/widgets/iqube_widgets.dart';
 import '../../providers/app_providers.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
@@ -92,8 +93,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final syncState = ref.watch(syncControllerProvider);
     final cs = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      body: SafeArea(
+    return DoubleBackExitScope(
+      enabled: widget.allowSkip,
+      child: Scaffold(
+        appBar: widget.allowSkip
+            ? null
+            : AppBar(title: const Text('Cloud Account')),
+        body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -102,23 +108,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 68,
-                    height: 68,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: cs.primary.withValues(alpha: 0.14),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: cs.primary.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: Icon(
-                      Icons.electric_scooter,
-                      size: 34,
-                      color: cs.primary,
-                    ),
-                  ),
+                  const Center(child: IQubeLogo(size: 76)),
                   const SizedBox(height: 16),
                   Text(
                     'TVS iQube Cockpit',
@@ -298,6 +288,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

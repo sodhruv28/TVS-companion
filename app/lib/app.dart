@@ -34,11 +34,11 @@ class IQubeApp extends ConsumerWidget {
       theme: IQubeTheme.light(),
       darkTheme: IQubeTheme.dark(),
       home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 300),
+        duration: const Duration(milliseconds: 220),
         child: !syncState.initialized
             ? const Scaffold(
                 key: ValueKey('loading'),
-                body: Center(child: CircularProgressIndicator()),
+                backgroundColor: Color(0xFF1F2326),
               )
             : (!syncState.isLoggedIn && !syncState.skippedAuth)
                 ? const AuthScreen(key: ValueKey('auth'), allowSkip: true)
@@ -49,19 +49,49 @@ class IQubeApp extends ConsumerWidget {
 }
 
 class MainShell extends ConsumerStatefulWidget {
-  const MainShell({super.key});
+  const MainShell({super.key, this.onExitApp});
+
+  final VoidCallback? onExitApp;
 
   @override
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends ConsumerState<MainShell> {
+  final List<int> _tabHistory = [0];
   int _selectedIndex = 0;
 
   void _switchTab(int index) {
     if (index == _selectedIndex) return;
     AppHaptics.tap();
-    setState(() => _selectedIndex = index);
+    setState(() {
+      if (index == 0) {
+        _tabHistory
+          ..clear()
+          ..add(0);
+      } else {
+        _tabHistory.remove(index);
+        if (_tabHistory.isEmpty) _tabHistory.add(0);
+        _tabHistory.add(index);
+      }
+      _selectedIndex = index;
+    });
+  }
+
+  bool _handleShellBack() {
+    if (_tabHistory.length > 1) {
+      AppHaptics.tap();
+      setState(() {
+        _tabHistory.removeLast();
+        _selectedIndex = _tabHistory.last;
+      });
+      return true;
+    }
+    if (_selectedIndex != 0) {
+      _switchTab(0);
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -77,17 +107,25 @@ class _MainShellState extends ConsumerState<MainShell> {
       _ => const MoreSettingsScreen(),
     };
 
-    return Scaffold(
-      body: IQubeFadeThrough(
-        activeKey: _selectedIndex,
-        child: activeScreen,
-      ),
-      bottomNavigationBar: IQubeBottomNavBar(
-        selectedIndex: _selectedIndex,
-        onSelected: _switchTab,
-        isBleConnected: btState.isBleConnected,
-        isRecordingRide: activeRide.isRecording,
-        isChargingLive: chargeEta.isChargingLive,
+    return DoubleBackExitScope(
+      onInterceptBack: _handleShellBack,
+      resetToken: _selectedIndex,
+      promptMessage: activeRide.isRecording
+          ? 'Ride recording active — press back again to exit'
+          : 'Press back again to exit My iQube',
+      onExitApp: widget.onExitApp,
+      child: Scaffold(
+        body: IQubeFadeThrough(
+          activeKey: _selectedIndex,
+          child: activeScreen,
+        ),
+        bottomNavigationBar: IQubeBottomNavBar(
+          selectedIndex: _selectedIndex,
+          onSelected: _switchTab,
+          isBleConnected: btState.isBleConnected,
+          isRecordingRide: activeRide.isRecording,
+          isChargingLive: chargeEta.isChargingLive,
+        ),
       ),
     );
   }

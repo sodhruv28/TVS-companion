@@ -10,6 +10,11 @@ Future<void> main() async {
   final container = ProviderContainer();
   final db = container.read(appDatabaseProvider);
   await db.seedDefaultsIfNeeded();
+  try {
+    await container.read(syncControllerProvider.notifier).refreshStatus();
+  } catch (e) {
+    debugPrint('Sync session preload skipped: $e');
+  }
 
   runApp(
     UncontrolledProviderScope(

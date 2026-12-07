@@ -94,7 +94,7 @@ class ScooterBackgroundService : Service() {
                 Notification.Builder(context)
             }
             return builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_iqube)
                 .setContentTitle("TVS iQube Cockpit")
                 .setContentText(text)
                 .setContentIntent(pi)

@@ -56,4 +56,17 @@ void main() {
     await tester.pump();
     expect(tapped, 2);
   });
+
+  testWidgets('IQubeLogo renders bundled Nordic Matte Slate asset cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: IQubeTheme.dark(),
+        home: const Scaffold(
+          body: Center(child: IQubeLogo(size: 64)),
+        ),
+      ),
+    );
+    expect(find.byType(IQubeLogo), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+  });
 }

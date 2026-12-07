@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 import '../constants.dart';
@@ -31,12 +32,14 @@ class IQubeScreenHeader extends StatelessWidget {
     required this.title,
     this.showBack = false,
     this.onBack,
+    this.leading,
     this.trailing,
   });
 
   final String title;
   final bool showBack;
   final VoidCallback? onBack;
+  final Widget? leading;
   final Widget? trailing;
 
   @override
@@ -61,6 +64,9 @@ class IQubeScreenHeader extends StatelessWidget {
                   ),
                 ),
               ),
+            ] else if (leading != null) ...[
+              leading!,
+              const SizedBox(width: 12),
             ],
             Expanded(
               child: Text(
@@ -511,6 +517,135 @@ class IQubeBottomNavBar extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Intercepts Android system back / edge-swipe gestures so the app steps back
+/// cleanly through in-shell navigation before requiring a double-back press
+/// within [exitWindow] to exit.
+class DoubleBackExitScope extends StatefulWidget {
+  const DoubleBackExitScope({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.onInterceptBack,
+    this.resetToken,
+    this.promptMessage = 'Press back again to exit My iQube',
+    this.exitWindow = const Duration(seconds: 2),
+    this.nowProvider,
+    this.onExitApp,
+  });
+
+  final Widget child;
+  final bool enabled;
+  final bool Function()? onInterceptBack;
+  final Object? resetToken;
+  final String promptMessage;
+  final Duration exitWindow;
+  final DateTime Function()? nowProvider;
+  final VoidCallback? onExitApp;
+
+  @override
+  State<DoubleBackExitScope> createState() => _DoubleBackExitScopeState();
+}
+
+class _DoubleBackExitScopeState extends State<DoubleBackExitScope> {
+  DateTime? _lastBackAt;
+
+  @override
+  void didUpdateWidget(covariant DoubleBackExitScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.resetToken != oldWidget.resetToken) {
+      _lastBackAt = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+        }
+      });
+    }
+  }
+
+  void _handleBack() {
+    if (widget.onInterceptBack?.call() == true) {
+      _lastBackAt = null;
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      return;
+    }
+
+    final now = (widget.nowProvider ?? DateTime.now)();
+    final last = _lastBackAt;
+    if (last == null || now.difference(last) > widget.exitWindow) {
+      _lastBackAt = now;
+      AppHaptics.tap();
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(widget.promptMessage),
+          behavior: SnackBarBehavior.floating,
+          duration: widget.exitWindow,
+        ),
+      );
+      return;
+    }
+
+    _lastBackAt = null;
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    (widget.onExitApp ?? SystemNavigator.pop)();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return widget.child;
+    }
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleBack();
+        }
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Official Nordic Matte Slate My iQube logo mark clipped cleanly into a squircle badge.
+class IQubeLogo extends StatelessWidget {
+  const IQubeLogo({
+    super.key,
+    this.size = 48,
+    this.borderRadius,
+  });
+
+  final double size;
+  final double? borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final iq = context.iq;
+    final radius = borderRadius ?? (size * 0.24).clamp(6.0, 22.0);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1F2326),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: iq.border.withValues(alpha: 0.7),
+          width: 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.asset(
+        'assets/images/iqube_logo.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.high,
       ),
     );
   }

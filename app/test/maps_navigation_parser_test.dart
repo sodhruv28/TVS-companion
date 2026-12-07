@@ -35,4 +35,41 @@ void main() {
     expect(MapsNavigationParser.parse('Searching for GPS signal', '', ''), isNull);
     expect(MapsNavigationParser.parse('', '', ''), isNull);
   });
+
+  test('Uses iconArrowHint fallback when Maps omits turn keyword', () {
+    final step = MapsNavigationParser.parse(
+      '550 m',
+      'MG Road',
+      '12 min (4.1 km)',
+      iconArrowHint: 'left',
+    );
+    expect(step, isNotNull);
+    expect(step!.metresToTurn, 550);
+    expect(step.clusterText, 'MG Road');
+    expect(step.maneuver, MapsNavigationParser.clusterArrow(0)); // left -> 1
+  });
+
+  test('Handles distance-only notification when iconArrowHint is present', () {
+    final step = MapsNavigationParser.parse(
+      '400 m',
+      '',
+      'MG Road\n8 min (2.5 km)',
+      iconArrowHint: 'right',
+    );
+    expect(step, isNotNull);
+    expect(step!.metresToTurn, 400);
+    expect(step.clusterText, 'MG Road');
+    expect(step.maneuver, MapsNavigationParser.clusterArrow(3)); // right -> 10
+  });
+
+  test('Explicit text direction takes precedence over iconArrowHint', () {
+    final step = MapsNavigationParser.parse(
+      '200 m',
+      'Turn right onto NH44',
+      '5 min (1.2 km)',
+      iconArrowHint: 'left',
+    );
+    expect(step, isNotNull);
+    expect(step!.maneuver, MapsNavigationParser.clusterArrow(3)); // right -> 10
+  });
 }

@@ -74,7 +74,8 @@ class ApiClient {
     final saved = await _storage.read(key: _kServerUrl);
     if (saved == null ||
         saved.trim().isEmpty ||
-        saved.trim() == 'http://10.0.2.2:8000') {
+        saved.trim() == 'http://10.0.2.2:8000' ||
+        saved.trim() == 'http://127.0.0.1:8000') {
       return AppConstants.defaultServerUrl;
     }
     return saved.trim().replaceAll(RegExp(r'/+$'), '');

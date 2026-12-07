@@ -17,10 +17,33 @@ class ClusterNotificationRelayService : NotificationListenerService() {
     companion object {
         @Volatile
         var sink: EventChannel.EventSink? = null
+        @Volatile
+        private var instance: ClusterNotificationRelayService? = null
         private val main = Handler(Looper.getMainLooper())
+        private val mapsPackages = setOf(
+            "com.google.android.apps.maps",
+            "com.google.android.apps.navlite"
+        )
 
         fun post(event: Map<String, Any?>) {
             main.post { sink?.success(event) }
+        }
+
+        fun replayActiveMapsNotification() {
+            val svc = instance ?: return
+            main.post {
+                try {
+                    val active = svc.activeNotifications ?: return@post
+                    for (sbn in active) {
+                        if (sbn.packageName in mapsPackages &&
+                            (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+                        ) {
+                            svc.onNotificationPosted(sbn)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -34,6 +57,16 @@ class ClusterNotificationRelayService : NotificationListenerService() {
     private val mediaCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = postSong()
         override fun onPlaybackStateChanged(state: PlaybackState?) = postSong()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     override fun onListenerConnected() {
@@ -95,6 +128,9 @@ class ClusterNotificationRelayService : NotificationListenerService() {
                 extraMap[k] = v.toString()
             }
         }
+        val arrowHint = if (sbn.packageName in mapsPackages) {
+            NavArrowClassifier.classify(this, n.getLargeIcon())
+        } else null
         post(
             mapOf(
                 "package" to sbn.packageName,
@@ -105,6 +141,7 @@ class ClusterNotificationRelayService : NotificationListenerService() {
                 "extras" to extraMap,
                 "when" to n.`when`,
                 "countDown" to extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
+                "arrowHint" to (arrowHint ?: ""),
             )
         )
     }

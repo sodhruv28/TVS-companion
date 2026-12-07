@@ -11,10 +11,16 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
+import android.companion.AssociationInfo
+import android.companion.AssociationRequest
+import android.companion.BluetoothLeDeviceFilter
+import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.media.AudioManager
@@ -22,6 +28,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.app.ActivityCompat
@@ -31,6 +38,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
+import java.util.regex.Pattern
 
 class MainActivity : FlutterActivity() {
 
@@ -40,12 +48,16 @@ class MainActivity : FlutterActivity() {
         private const val CLUSTER_NOTIF_CHANNEL = "com.iqube.iqube_companion/cluster_notifications"
         private const val REQ_BT_PERMISSIONS = 9102
         private const val REQ_PHONE_PERMISSIONS = 9103
+        private const val REQ_COMPANION_ASSOC = 9104
         private val BATTERY_SERVICE_UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
         private val BATTERY_LEVEL_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
+        private val IQUBE_NAME_PATTERN = Pattern.compile(".*(IQUBE|TVSBT|TVS|U388).*", Pattern.CASE_INSENSITIVE)
     }
 
     private var pendingPermResult: MethodChannel.Result? = null
     private var pendingPhonePermResult: MethodChannel.Result? = null
+    private var pendingCompanionResult: MethodChannel.Result? = null
+    private var pendingCompanionAddress: String? = null
     private var bleScanner: BluetoothLeScanner? = null
     private var bleScanCallback: ScanCallback? = null
     private var receiverRegistered = false
@@ -321,6 +333,16 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
+                    "replayActiveNavigation" -> {
+                        ClusterNotificationRelayService.replayActiveMapsNotification()
+                        result.success(true)
+                    }
+
+                    "associateIqubeCompanion" -> {
+                        val address = call.argument<String>("address")
+                        associateIqubeCompanion(address, result)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -439,14 +461,21 @@ class MainActivity : FlutterActivity() {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val dev = result.device ?: return
-                val name = dev.name ?: result.scanRecord?.deviceName ?: "BLE Device"
+                val rawName = dev.name ?: result.scanRecord?.deviceName
+                val name = rawName ?: "BLE Device"
+                val hasIqubeUuid = result.scanRecord?.serviceUuids?.any {
+                    it.uuid == TvsBleClient.SERVICE_UUID
+                } == true
+                val isIqube = hasIqubeUuid ||
+                    (rawName != null && IQUBE_NAME_PATTERN.matcher(rawName).matches())
                 mainHandler.post {
                     ScooterBluetoothReceiver.eventSink?.success(
                         mapOf(
                             "type" to "scan_result",
                             "name" to name,
                             "address" to dev.address,
-                            "rssi" to result.rssi
+                            "rssi" to result.rssi,
+                            "isIqube" to isIqube
                         )
                     )
                 }
@@ -570,5 +599,157 @@ class MainActivity : FlutterActivity() {
             "batteryLevel" to batteryLevel,
             "services" to services
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun associateIqubeCompanion(address: String?, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            result.success(false)
+            return
+        }
+        val cdm = getSystemService(CompanionDeviceManager::class.java)
+        if (cdm == null) {
+            result.success(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !address.isNullOrBlank()) {
+            val alreadyAssociated = cdm.myAssociations.any {
+                it.deviceMacAddress?.toString().equals(address, ignoreCase = true)
+            }
+            if (alreadyAssociated) {
+                val observing = try {
+                    cdm.startObservingDevicePresence(address)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                result.success(observing)
+                return
+            }
+        }
+
+        val scanFilter = ScanFilter.Builder().apply {
+            if (!address.isNullOrBlank()) {
+                setDeviceAddress(address)
+            } else {
+                setServiceUuid(ParcelUuid(TvsBleClient.SERVICE_UUID))
+            }
+        }.build()
+
+        val bleFilter = BluetoothLeDeviceFilter.Builder().apply {
+            setScanFilter(scanFilter)
+            if (address.isNullOrBlank()) {
+                setNamePattern(IQUBE_NAME_PATTERN)
+            }
+        }.build()
+
+        val request = AssociationRequest.Builder()
+            .addDeviceFilter(bleFilter)
+            .setSingleDevice(!address.isNullOrBlank())
+            .build()
+
+        pendingCompanionResult = result
+        pendingCompanionAddress = address
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            associateModern(cdm, request, address)
+        } else {
+            associateLegacy(cdm, request)
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun associateModern(
+        cdm: CompanionDeviceManager,
+        request: AssociationRequest,
+        address: String?
+    ) {
+        val callback = object : CompanionDeviceManager.Callback() {
+            override fun onAssociationPending(intentSender: IntentSender) {
+                launchAssociationChooser(intentSender)
+            }
+
+            override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                val mac = associationInfo.deviceMacAddress?.toString()
+                startPresenceObservation(cdm, mac ?: address)
+                finishCompanionAssoc(true)
+            }
+
+            override fun onFailure(error: CharSequence?) {
+                finishCompanionAssoc(false)
+            }
+        }
+        try {
+            cdm.associate(request, mainExecutor, callback)
+        } catch (_: Exception) {
+            finishCompanionAssoc(false)
+        }
+    }
+
+    private fun associateLegacy(cdm: CompanionDeviceManager, request: AssociationRequest) {
+        val callback = object : CompanionDeviceManager.Callback() {
+            @Deprecated("Deprecated in API 33")
+            override fun onDeviceFound(intentSender: IntentSender) {
+                launchAssociationChooser(intentSender)
+            }
+
+            override fun onFailure(error: CharSequence?) {
+                finishCompanionAssoc(false)
+            }
+        }
+        try {
+            @Suppress("DEPRECATION")
+            cdm.associate(request, callback, mainHandler)
+        } catch (_: Exception) {
+            finishCompanionAssoc(false)
+        }
+    }
+
+    private fun launchAssociationChooser(intentSender: IntentSender) {
+        try {
+            @Suppress("DEPRECATION")
+            startIntentSenderForResult(intentSender, REQ_COMPANION_ASSOC, null, 0, 0, 0)
+        } catch (_: Exception) {
+            finishCompanionAssoc(false)
+        }
+    }
+
+    private fun startPresenceObservation(cdm: CompanionDeviceManager, mac: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !mac.isNullOrBlank()) {
+            try {
+                cdm.startObservingDevicePresence(mac)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun finishCompanionAssoc(success: Boolean) {
+        val res = pendingCompanionResult
+        pendingCompanionResult = null
+        pendingCompanionAddress = null
+        res?.success(success)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_COMPANION_ASSOC) {
+            if (resultCode == RESULT_OK) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val info = data?.getParcelableExtra(
+                        CompanionDeviceManager.EXTRA_ASSOCIATION,
+                        AssociationInfo::class.java
+                    )
+                    val mac = info?.deviceMacAddress?.toString() ?: pendingCompanionAddress
+                    getSystemService(CompanionDeviceManager::class.java)?.let {
+                        startPresenceObservation(it, mac)
+                    }
+                }
+                finishCompanionAssoc(true)
+            } else {
+                finishCompanionAssoc(false)
+            }
+        }
     }
 }
