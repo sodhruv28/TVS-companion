@@ -260,7 +260,7 @@ class MainActivity : FlutterActivity() {
                         } else if (address.isNullOrBlank()) {
                             result.error("BAD_ARGS", "Device address required", null)
                         } else {
-                            tvsBleClient.connect(address)
+                            tvsBleClient.connect(address, userInitiated = true)
                             result.success(true)
                         }
                     }

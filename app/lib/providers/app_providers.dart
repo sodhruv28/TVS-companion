@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants.dart';
 import '../core/geo_utils.dart';
 import '../data/db/app_database.dart';
+import '../data/models/tracker_models.dart';
 import '../data/repositories/charge_repository.dart';
 import '../data/repositories/document_repository.dart';
 import '../data/repositories/expense_repository.dart';
@@ -275,6 +276,7 @@ class SyncController extends Notifier<SyncUiState> {
     required String email,
     required String password,
     String? displayName,
+    String? inviteCode,
     String? serverUrl,
   }) async {
     if (state.isSyncing) return;
@@ -290,6 +292,7 @@ class SyncController extends Notifier<SyncUiState> {
             email: email,
             password: password,
             displayName: displayName,
+            inviteCode: inviteCode,
             serverUrl: serverUrl,
           );
       await refreshStatus();
@@ -353,7 +356,8 @@ class SyncController extends Notifier<SyncUiState> {
         isSyncing: false,
         pendingCount: pending,
         lastSyncedAt: res.syncedAt,
-        clearError: true,
+        lastError: res.warnings.isEmpty ? null : res.warnings.join('\n'),
+        clearError: res.warnings.isEmpty,
       );
     } catch (e) {
       final pending = await ref.read(syncServiceProvider).countPendingDirty();
@@ -1159,10 +1163,13 @@ class ScooterBluetoothController extends Notifier<ScooterBluetoothState> {
 
       if (ignition && settings.btAutoStartRide && !activeRide.isRecording) {
         await ref.read(activeRideProvider.notifier).startRide();
+        final started = ref.read(activeRideProvider).isRecording;
         await notif.showInstantNotification(
           id: 4002,
-          title: '$label Ignition ON',
-          body: 'GPS ride tracking started automatically.',
+          title: started ? '$label Ignition ON' : '$label Ignition ON (Tap to Track)',
+          body: started
+              ? 'GPS ride tracking started automatically.'
+              : 'Android paused background GPS start. Tap to open Cockpit & record ride.',
         );
       } else if (!ignition) {
         if (activeRide.isRecording && settings.btAutoStopAndPark) {
@@ -1209,3 +1216,203 @@ final monthlyBatteryHealthProvider = Provider<List<MonthlyBatteryStat>>((ref) {
   final charges = ref.watch(chargeSessionsProvider).valueOrNull ?? const [];
   return MonthlyBatteryStat.compute(rides, charges);
 });
+
+class TrackerUiState {
+  const TrackerUiState({
+    this.isLoading = false,
+    this.isUpdating = false,
+    this.status = const TrackerStatusModel(),
+    this.selectedDeviceId,
+    this.lastCreatedApiKey,
+    this.errorMessage,
+  });
+
+  final bool isLoading;
+  final bool isUpdating;
+  final TrackerStatusModel status;
+  final String? selectedDeviceId;
+  final String? lastCreatedApiKey;
+  final String? errorMessage;
+
+  TrackerUiState copyWith({
+    bool? isLoading,
+    bool? isUpdating,
+    TrackerStatusModel? status,
+    String? selectedDeviceId,
+    String? lastCreatedApiKey,
+    bool clearApiKey = false,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return TrackerUiState(
+      isLoading: isLoading ?? this.isLoading,
+      isUpdating: isUpdating ?? this.isUpdating,
+      status: status ?? this.status,
+      selectedDeviceId: selectedDeviceId ?? this.selectedDeviceId,
+      lastCreatedApiKey:
+          clearApiKey ? null : (lastCreatedApiKey ?? this.lastCreatedApiKey),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class TrackerController extends Notifier<TrackerUiState> {
+  Timer? _pollTimer;
+  final Set<String> _notifiedAlertIds = {};
+
+  @override
+  TrackerUiState build() {
+    ref.listen<SyncUiState>(syncControllerProvider, (prev, next) {
+      if (next.isLoggedIn && prev?.isLoggedIn != true) {
+        Future.microtask(refresh);
+      } else if (!next.isLoggedIn && prev?.isLoggedIn == true) {
+        _pollTimer?.cancel();
+        state = const TrackerUiState();
+      }
+    });
+
+    ref.onDispose(() => _pollTimer?.cancel());
+    Future.microtask(refresh);
+    return const TrackerUiState();
+  }
+
+  void _syncPollingTimer(bool hasDevice, bool loggedIn) {
+    if (!loggedIn || !hasDevice) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      return;
+    }
+    _pollTimer ??= Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => refresh(silent: true),
+    );
+  }
+
+  Future<void> refresh({bool silent = false}) async {
+    final sync = ref.read(syncControllerProvider);
+    if (!sync.isLoggedIn) {
+      _syncPollingTimer(false, false);
+      return;
+    }
+    if (!silent) {
+      state = state.copyWith(isLoading: true, clearError: true);
+    }
+    try {
+      final raw = await ref
+          .read(apiClientProvider)
+          .getTrackerLatest(deviceId: state.selectedDeviceId);
+      final model = TrackerStatusModel.fromJson(raw);
+      _syncPollingTimer(model.device != null, true);
+
+      for (final alert in model.alerts) {
+        if (!alert.acknowledged && _notifiedAlertIds.add(alert.id)) {
+          await ref.read(notificationServiceProvider).showInstantNotification(
+                id: 4500 + (alert.id.hashCode & 0x3FF),
+                title: alert.alertType == 'geofence_breach'
+                    ? 'iQube Geofence Alert!'
+                    : 'iQube Motion Alert!',
+                body: alert.message,
+              );
+        }
+      }
+
+      state = state.copyWith(
+        isLoading: false,
+        status: model,
+        selectedDeviceId: model.device?.id ?? state.selectedDeviceId,
+        clearError: true,
+      );
+    } catch (e) {
+      if (!silent) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: _errText(e),
+        );
+      }
+    }
+  }
+
+  Future<void> createDevice(String name) async {
+    state = state.copyWith(isUpdating: true, clearError: true);
+    try {
+      final raw = await ref.read(apiClientProvider).createTrackerDevice(name);
+      final key = raw['apiKey'] as String?;
+      final id = raw['id'] as String?;
+      state = state.copyWith(
+        isUpdating: false,
+        selectedDeviceId: id,
+        lastCreatedApiKey: key,
+      );
+      await refresh(silent: true);
+    } catch (e) {
+      state = state.copyWith(isUpdating: false, errorMessage: _errText(e));
+    }
+  }
+
+  Future<void> deleteDevice(String deviceId) async {
+    state = state.copyWith(isUpdating: true, clearError: true);
+    try {
+      await ref.read(apiClientProvider).deleteTrackerDevice(deviceId);
+      state = state.copyWith(
+        isUpdating: false,
+        selectedDeviceId: null,
+        clearApiKey: true,
+      );
+      await refresh(silent: false);
+    } catch (e) {
+      state = state.copyWith(isUpdating: false, errorMessage: _errText(e));
+    }
+  }
+
+  Future<void> updateGeofence({
+    required bool armed,
+    double? lat,
+    double? lng,
+    double? radiusM,
+  }) async {
+    final currentDevice = state.status.device;
+    if (currentDevice == null) return;
+    state = state.copyWith(isUpdating: true, clearError: true);
+    try {
+      await ref.read(apiClientProvider).updateTrackerGeofence(
+            deviceId: currentDevice.id,
+            armed: armed,
+            lat: lat,
+            lng: lng,
+            radiusM: radiusM ?? currentDevice.geofenceRadiusM,
+            theftAlertEnabled: true,
+          );
+      state = state.copyWith(isUpdating: false);
+      await refresh(silent: true);
+    } catch (e) {
+      state = state.copyWith(isUpdating: false, errorMessage: _errText(e));
+    }
+  }
+
+  Future<void> ackAlert(String alertId) async {
+    try {
+      await ref.read(apiClientProvider).acknowledgeTrackerAlert(alertId);
+      await refresh(silent: true);
+    } catch (e) {
+      state = state.copyWith(errorMessage: _errText(e));
+    }
+  }
+
+  void clearShownApiKey() {
+    state = state.copyWith(clearApiKey: true);
+  }
+
+  String _errText(Object e) {
+    if (e is DioException) {
+      final detail = (e.response?.data is Map)
+          ? (e.response?.data as Map)['detail']?.toString()
+          : null;
+      if (detail != null && detail.isNotEmpty) return detail;
+      return e.message ?? 'Cannot reach tracker server';
+    }
+    return e.toString();
+  }
+}
+
+final trackerControllerProvider =
+    NotifierProvider<TrackerController, TrackerUiState>(TrackerController.new);

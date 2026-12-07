@@ -137,6 +137,7 @@ class ApiClient {
     required String email,
     required String password,
     String? displayName,
+    String? inviteCode,
     String? serverUrl,
   }) async {
     if (serverUrl != null && serverUrl.trim().isNotEmpty) {
@@ -150,6 +151,8 @@ class ApiClient {
         'password': password,
         if (displayName != null && displayName.trim().isNotEmpty)
           'displayName': displayName.trim(),
+        if (inviteCode != null && inviteCode.trim().isNotEmpty)
+          'inviteCode': inviteCode.trim(),
       },
     );
     await _saveAuthResponse(resp.data!);
@@ -190,6 +193,21 @@ class ApiClient {
   }
 
   Future<void> logout() async {
+    try {
+      final refreshToken = await _storage.read(key: _kRefreshToken);
+      final token = await _storage.read(key: _kAccessToken);
+      if (token != null && token.isNotEmpty) {
+        await _dio.post<void>(
+          '/auth/logout',
+          data: {
+            if (refreshToken != null && refreshToken.isNotEmpty)
+              'refreshToken': refreshToken,
+          },
+        );
+      }
+    } catch (_) {
+      // Clear local credentials even if server is offline
+    }
     await _storage.delete(key: _kAccessToken);
     await _storage.delete(key: _kRefreshToken);
     await _storage.delete(key: _kUsername);
@@ -222,5 +240,55 @@ class ApiClient {
     required String destPath,
   }) async {
     await _dio.download('/documents/$docId/file', destPath);
+  }
+
+  Future<Map<String, dynamic>> createTrackerDevice(String name) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/tracker/devices',
+      data: {'name': name},
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteTrackerDevice(String deviceId) async {
+    await _dio.delete<void>('/tracker/devices/$deviceId');
+  }
+
+  Future<Map<String, dynamic>> updateTrackerGeofence({
+    String? deviceId,
+    required bool armed,
+    double? lat,
+    double? lng,
+    double radiusM = 150.0,
+    bool theftAlertEnabled = true,
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/tracker/geofence',
+      data: {
+        'deviceId': ?deviceId,
+        'armed': armed,
+        'geofenceLat': ?lat,
+        'geofenceLng': ?lng,
+        'geofenceRadiusM': radiusM,
+        'theftAlertEnabled': theftAlertEnabled,
+      },
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> getTrackerLatest({String? deviceId}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/tracker/latest',
+      queryParameters: {
+        'deviceId': ?deviceId,
+      },
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> acknowledgeTrackerAlert(String alertId) async {
+    final resp =
+        await _dio.post<Map<String, dynamic>>('/tracker/alerts/$alertId/ack');
+    return resp.data!;
   }
 }

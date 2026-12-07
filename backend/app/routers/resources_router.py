@@ -34,6 +34,7 @@ from app.schemas import (
 
 router = APIRouter(tags=["resources"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,36}$")
+_CHUNK_SIZE = 64 * 1024
 
 
 def _safe_doc_path(settings: Settings, user_id: int, doc_id: str) -> Path:
@@ -163,12 +164,27 @@ async def upload_document_file(
         raise HTTPException(status_code=404, detail="Document metadata not found")
 
     dest = _safe_doc_path(settings, owner.id, doc_id)
-    data = await file.read()
-    dest.write_bytes(data)
+    tmp_path = dest.with_suffix(".uploading")
+    total_size = 0
+    max_bytes = settings.max_upload_bytes
+    try:
+        with tmp_path.open("wb") as out:
+            while chunk := await file.read(_CHUNK_SIZE):
+                total_size += len(chunk)
+                if total_size > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"File exceeds {max_bytes // (1024 * 1024)} MB upload limit",
+                    )
+                out.write(chunk)
+        tmp_path.replace(dest)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
-    doc.file_size = len(data)
+    doc.file_size = total_size
     if file.content_type:
-        doc.mime_type = file.content_type
+        doc.mime_type = file.content_type[:120]
     doc.has_remote_file = True
     doc.server_updated_at = utc_now()
     db.commit()

@@ -39,18 +39,23 @@ class ScooterBackgroundService : Service() {
             ).getBoolean(KEY_BG_ENABLED, false)
         }
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-                return
+                return false
             }
             val intent = Intent(context, ScooterBackgroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (_: Exception) {
+                false
             }
         }
 
@@ -59,6 +64,7 @@ class ScooterBackgroundService : Service() {
         }
 
         fun updateStatus(context: Context, text: String) {
+            if (statusText == text) return
             statusText = text
             val mgr = context.getSystemService(NotificationManager::class.java) ?: return
             mgr.notify(NOTIF_ID, buildNotification(context, text))
@@ -109,7 +115,7 @@ class ScooterBackgroundService : Service() {
             } else {
                 startForeground(NOTIF_ID, buildNotification(this, statusText))
             }
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             stopSelf()
         }
     }
@@ -118,9 +124,24 @@ class ScooterBackgroundService : Service() {
         val prefs = getSharedPreferences(ScooterBluetoothReceiver.PREFS_NAME, Context.MODE_PRIVATE)
         val addr = prefs.getString(ScooterBluetoothReceiver.KEY_TARGET_ADDRESS, null)
         if (!addr.isNullOrBlank()) {
-            TvsBleHolder.get(this).connect(addr)
+            TvsBleHolder.get(this).connect(addr, userInitiated = false)
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the background BLE service alive when the user swipes the task away.
+        if (!isEnabledPref(this)) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        if (!isEnabledPref(this)) {
+            TvsBleHolder.get(this).disconnect(userInitiated = true)
+        }
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

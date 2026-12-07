@@ -33,10 +33,14 @@ class ScooterBluetoothReceiver : BroadcastReceiver() {
 
         if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
             val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            val enabled = state == BluetoothAdapter.STATE_ON
+            if (ScooterBackgroundService.isEnabledPref(context)) {
+                TvsBleHolder.get(context).onBluetoothStateChanged(enabled)
+            }
             eventSink?.success(
                 mapOf(
                     "type" to "adapter_state",
-                    "enabled" to (state == BluetoothAdapter.STATE_ON)
+                    "enabled" to enabled
                 )
             )
             return
@@ -69,9 +73,15 @@ class ScooterBluetoothReceiver : BroadcastReceiver() {
         val targetAddr = prefs.getString(KEY_TARGET_ADDRESS, null)
         val notifyConnect = prefs.getBoolean(KEY_NOTIFY_CONNECT, true)
 
-        if (targetAddr != null && targetAddr.equals(address, ignoreCase = true) && notifyConnect) {
+        if (targetAddr != null && targetAddr.equals(address, ignoreCase = true)) {
             if (eventType == "connected") {
-                showConnectNotification(context, name ?: "TVS iQube")
+                if (ScooterBackgroundService.isEnabledPref(context)) {
+                    ScooterBackgroundService.start(context)
+                    TvsBleHolder.get(context).connect(targetAddr, userInitiated = false)
+                }
+                if (notifyConnect) {
+                    showConnectNotification(context, name ?: "TVS iQube")
+                }
             }
         }
     }

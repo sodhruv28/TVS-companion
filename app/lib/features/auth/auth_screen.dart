@@ -19,6 +19,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool _obscurePassword = true;
 
   final _nameCtrl = TextEditingController();
+  final _inviteCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   late final TextEditingController _serverCtrl;
@@ -36,6 +37,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _inviteCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _serverCtrl.dispose();
@@ -49,8 +51,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       setState(() => _localError = 'Enter your email and password.');
       return;
     }
-    if (_isCreateAccount && pass.length < 6) {
-      setState(() => _localError = 'Password must be at least 6 characters.');
+    if (_isCreateAccount && pass.length < 8) {
+      setState(() => _localError = 'Password must be at least 8 characters.');
       return;
     }
 
@@ -63,6 +65,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               email: email,
               password: pass,
               displayName: _nameCtrl.text.trim(),
+              inviteCode: _inviteCtrl.text.trim(),
               serverUrl: serverUrl,
             );
       } else {
@@ -158,6 +161,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Rider Name (optional)',
                         prefixIcon: Icon(Icons.person_outline),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _inviteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Invite Code (if enabled on server)',
+                        prefixIcon: Icon(Icons.key_outlined),
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -260,12 +272,25 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _serverCtrl,
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(
                         labelText: 'Self-hosted Server URL',
-                        hintText: 'http://127.0.0.1:8000',
+                        hintText: 'https://iqube.example.com',
                         border: OutlineInputBorder(),
                       ),
                     ),
+                    if (_serverCtrl.text.trim().startsWith('http://') &&
+                        !_serverCtrl.text.trim().contains('127.0.0.1') &&
+                        !_serverCtrl.text.trim().contains('localhost')) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Warning: Release APKs block unencrypted HTTP. Use HTTPS (e.g. Caddy or Tailscale) for remote servers.',
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: cs.error),
+                      ),
+                    ],
                   ],
                 ],
               ),

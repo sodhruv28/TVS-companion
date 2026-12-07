@@ -1,0 +1,46 @@
+#pragma once
+
+// Copy this file to include/config.h and fill in your credentials before flashing.
+
+// --- Self-Hosted Backend ---
+// Use your Caddy / Tailscale HTTPS endpoint and the key generated in iQube Cockpit -> Remote Tracker.
+#define SERVER_URL "https://iqube.example.com/tracker/telemetry"
+#define TRACKER_API_KEY "iqtrk_replace_with_generated_key"
+
+// TLS Root CA or insecure mode for self-signed homelab TLS (set to 1 only on trusted private VPN/Tailscale)
+#define ALLOW_INSECURE_TLS 0
+
+// --- Home / Garage Wi-Fi (great for parked + charging telemetry!) ---
+#define WIFI_SSID "YourHomeWiFi"
+#define WIFI_PASS "YourWiFiPassword"
+
+// Optional fallback parking coordinates used only if GPS has never locked indoors in a garage.
+#define FALLBACK_HOME_LAT 12.9716
+#define FALLBACK_HOME_LNG 77.5946
+#define HAS_FALLBACK_HOME 1
+
+// --- Optional Cellular SIM Mode (SIM800L / A7670C) ---
+// Set to 1 to fall back to cellular GSM/LTE when home Wi-Fi is out of range.
+#define USE_CELLULAR_SIM 0
+#define TINY_GSM_MODEM_SIM7600
+#define SIM_APN "airtelgprs.com"
+#define SIM_TX_PIN 26
+#define SIM_RX_PIN 25
+#define SIM_BAUD 115200
+
+// --- TVS iQube BLE Bridge (reads live charging SoC %, DTE, and Ignition while parked!) ---
+#define ENABLE_TVS_BLE_BRIDGE 1
+// Optional: lock to your scooter BLE MAC for faster connect (e.g. "14:9c:ef:b2:ed:f8"), or leave "" to match name "TVSiQUBE"
+#define SCOOTER_BLE_MAC ""
+
+// --- Hardware Pins ---
+#define GPS_RX_PIN 16
+#define GPS_TX_PIN 17
+#define MOTION_SENSOR_PIN 27
+#define VOLTAGE_ADC_PIN 34
+#define VOLTAGE_DIVIDER_SCALE 4.3f
+
+// ---Intervals ---
+#define NORMAL_POST_INTERVAL_MS 60000UL
+#define CHARGING_POST_INTERVAL_MS 45000UL
+#define MOTION_URGENT_COOLDOWN_MS 15000UL

@@ -22,3 +22,7 @@ app/android/app/profile/
 app/android/app/release/
 *.apk
 *.aab
+
+# ESP32 Firmware secrets & PlatformIO cache
+firmware/esp32_iqube_tracker/.pio/
+firmware/esp32_iqube_tracker/include/config.h

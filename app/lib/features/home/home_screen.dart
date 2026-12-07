@@ -12,6 +12,7 @@ import '../bluetooth/bluetooth_screen.dart';
 import '../expenses/expenses_charts_screen.dart';
 import '../parking/parking_screen.dart';
 import '../rides/ride_detail_screen.dart';
+import '../tracker/tracker_screen.dart';
 import '../vault/document_vault_screen.dart';
 import 'widgets/battery_ring_gauge.dart';
 
@@ -670,6 +671,30 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // Remote Tracker & Anti-Theft Guard
+            StaggeredEntrance(
+              delayMs: 270,
+              child: ScaleOnTap(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const TrackerScreen()),
+                ),
+                child: Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: cs.primary.withValues(alpha: 0.14),
+                      child: Icon(Icons.satellite_alt, color: cs.primary),
+                    ),
+                    title: const Text('Remote Tracker & Anti-Theft'),
+                    subtitle: const Text(
+                      'ESP32 Wi-Fi/SIM location, geofence & charging bridge',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 10),

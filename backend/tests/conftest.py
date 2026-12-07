@@ -10,6 +10,14 @@ from app.auth import seed_owner_user
 from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import create_app
+from app.routers.auth_router import reset_rate_limiter
+
+
+@pytest.fixture(autouse=True)
+def clear_auth_rate_limits() -> Generator[None, None, None]:
+    reset_rate_limiter()
+    yield
+    reset_rate_limiter()
 
 
 @pytest.fixture()
@@ -19,7 +27,12 @@ def test_settings(tmp_path) -> Settings:
         jwt_secret="test-secret-key-at-least-32-characters-long",
         owner_username="owner",
         owner_password="test-password-123",
+        allow_registration=False,
         upload_dir=str(tmp_path / "uploads"),
+        max_upload_bytes=1024 * 64,  # 64 KB cap for fast oversized-upload tests
+        sync_pull_limit=200,
+        login_rate_limit_attempts=5,
+        login_rate_limit_window_seconds=60,
     )
 
 
@@ -48,16 +61,23 @@ def db_session(test_settings: Settings) -> Generator[Session, None, None]:
 
 
 @pytest.fixture()
-def client(db_session: Session, test_settings: Settings) -> Generator[TestClient, None, None]:
-    app = create_app(seed_on_startup=False)
+def make_client(db_session: Session):
+    def _build(settings_override: Settings) -> TestClient:
+        app = create_app(seed_on_startup=False)
 
-    def override_get_db() -> Generator[Session, None, None]:
-        yield db_session
+        def override_get_db() -> Generator[Session, None, None]:
+            yield db_session
 
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_settings] = lambda: test_settings
+        app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_settings] = lambda: settings_override
+        return TestClient(app)
 
-    with TestClient(app) as tc:
+    return _build
+
+
+@pytest.fixture()
+def client(make_client, test_settings: Settings) -> Generator[TestClient, None, None]:
+    with make_client(test_settings) as tc:
         yield tc
 
 

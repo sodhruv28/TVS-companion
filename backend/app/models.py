@@ -1,6 +1,17 @@
 from datetime import datetime, timezone
 from typing import Any
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, TypeDecorator
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    Text,
+    TypeDecorator,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,10 +56,24 @@ class OwnerUser(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
 
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("owner_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+
+
 class SyncMixin:
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("owner_users.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("owner_users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     )
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -127,6 +152,7 @@ class ServiceLog(SyncMixin, Base):
 
 class AppSetting(SyncMixin, Base):
     __tablename__ = "settings"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_settings_user_key"),)
 
     key: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
@@ -155,3 +181,74 @@ class VehicleDocument(SyncMixin, Base):
     has_remote_file: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     expiry_date: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TrackerDevice(Base):
+    __tablename__ = "tracker_devices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("owner_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False, default="iQube Tracker")
+    api_key_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    api_key_prefix: Mapped[str] = mapped_column(String(20), nullable=False)
+    geofence_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geofence_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geofence_radius_m: Mapped[float] = mapped_column(Float, nullable=False, default=150.0)
+    armed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    theft_alert_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+
+
+class TrackerPoint(Base):
+    __tablename__ = "tracker_points"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("tracker_devices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("owner_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    lng: Mapped[float] = mapped_column(Float, nullable=False)
+    speed_kmh: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    motion_detected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    battery_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dte_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ignition_on: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_charging: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    voltage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rssi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="gps")
+    recorded_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utc_now, nullable=False, index=True
+    )
+
+
+class TrackerAlert(Base):
+    __tablename__ = "tracker_alerts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("tracker_devices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("owner_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    alert_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utc_now, nullable=False, index=True
+    )

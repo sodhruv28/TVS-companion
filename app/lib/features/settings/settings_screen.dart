@@ -8,6 +8,7 @@ import '../auth/auth_screen.dart';
 import '../bluetooth/bluetooth_screen.dart';
 import '../expenses/expenses_charts_screen.dart';
 import '../parking/parking_screen.dart';
+import '../tracker/tracker_screen.dart';
 import '../vault/document_vault_screen.dart';
 
 class MoreSettingsScreen extends ConsumerWidget {
@@ -81,6 +82,20 @@ class MoreSettingsScreen extends ConsumerWidget {
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => const ExpensesAndChartsScreen(),
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.satellite_alt),
+                      title: const Text('Remote Tracker & Anti-Theft'),
+                      subtitle: const Text(
+                        'ESP32 Wi-Fi/SIM GPS, geofence & charging SoC',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const TrackerScreen(),
                         ),
                       ),
                     ),

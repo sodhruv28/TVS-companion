@@ -1,4 +1,4 @@
-# iQube Companion App – PRD (v0.2)
+# iQube Companion App – PRD (v0.3)
 
 **Target:** Personal, subscription-free companion app for a **TVS iQube** electric scooter (default battery: **3.4 kWh**, configurable).  
 **Repo layout:** `app/` (Flutter Android client) · `backend/` (Python 3.12 FastAPI + PostgreSQL) · `PRD.md`.
@@ -6,19 +6,19 @@
 ---
 
 ## 1. Overview & Philosophy
-A personal, offline-first Android companion app for a TVS iQube electric scooter. It runs entirely on the phone (GPS, Drift/SQLite, local notifications) and syncs to a self-hosted Python backend (`backend/`). It has **zero dependency** on TVS servers, TVS Connect, or scooter hardware.
+A personal, offline-first Android companion app for a TVS iQube electric scooter. All core tracking (rides, parking, charging, expenses, service reminders, document vault, and local telemetry) runs directly on the phone via Drift/SQLite and native Android BLE, syncing over HTTPS to a self-hosted Python backend (`backend/`). It has **zero dependency** on TVS cloud servers.
 
 ### Goals
-- Track **rides**, **parking**, **charging**, and **service/reminders** in one clean Material 3 app.
-- Show real-world **efficiency (km/% and Wh/km)**, **estimated range**, and **running cost (₹/km)**.
-- Work **100% offline-first**, with no subscriptions, no ads, and deterministic background sync.
+- Track **rides**, **parking**, **charging**, **expenses**, **documents**, and **service/reminders** in one Material 3 app.
+- Stream live cluster telemetry (battery %, DTE, odometer, ignition state, handlebar buttons) over BLE (`5456534d-...`) with turn-by-turn Maps, caller ID, WhatsApp/SMS, music metadata, and local weather relays.
+- Show real-world **efficiency (km/% and Wh/km)**, **estimated range**, **battery health trends**, and **running cost (₹/km)**.
+- Work **100% offline-first**, with no subscriptions, no ads, and deterministic paginated sync.
 
-### Non-goals (v1)
-- Reading live battery % or telemetry from the scooter.
-- Remote lock/unlock or vehicle control commands.
-- Reverse-engineering TVS Connect.
-- Live tracking when the phone is not with the scooter (Phase 3 hardware).
-- Expense tracker UI & `/expenses` endpoint (deferred to Phase 2).
+### Non-goals (v1/v2)
+- Remote lock/unlock, immobilizer, or hazardous vehicle control writes.
+- Connecting to TVS Connect / Muthu Kumar's third-party cloud infrastructure.
+- Commercial redistribution (BLE frame tables follow PolyForm Noncommercial License 1.0.0 attribution for personal use).
+- Remote cellular tracking when out of Bluetooth range (reserved for Phase 3 ESP32 + GPS hardware).
 
 ---
 
@@ -95,22 +95,25 @@ A personal, offline-first Android companion app for a TVS iQube electric scooter
 
 ### 4.1 Common Sync Columns (All Synced Entities)
 Every synced table carries:
-- `id` (`UUID v4` string, client-generated)
-- `updatedAt` (UTC timestamp — **client mutation time**, used for Last-Write-Wins conflict resolution)
+- `id` (`UUID v4` string, client-generated, `<= 36` chars) + composite primary key `(id, user_id)` in PostgreSQL
+- `updatedAt` (UTC timestamp — client mutation time clamped server-side to prevent far-future clock abuse)
 - `deletedAt` (nullable UTC timestamp — **soft delete**)
-- **Server-only:** `serverUpdatedAt` (UTC timestamp assigned by Postgres on write, used exclusively for incremental `since` pull cursors to eliminate client clock-skew missed updates)
+- **Server-only:** `serverUpdatedAt` (monotonic UTC timestamp assigned by Postgres on write, used for paginated incremental `since` pull cursors)
 - **Client-only (Drift):** `isDirty` (bool) — tracks unpushed local edits.
 
 ### 4.2 Entities
-1. **`rides`**: `id`, `startedAt`, `endedAt`, `status` (`active` | `completed`), `distanceKm`, `durationSec`, `avgSpeed`, `maxSpeed`, `startLat`, `startLng`, `endLat`, `endLng`, `rideMode`, `pointsJson` (encoded list of `{lat, lng, speed, accuracy, timestamp}` synced atomically with the ride; also stored normalized in Drift `ride_points` while recording for fast append/recovery), `updatedAt`, `deletedAt`.
+1. **`rides`**: `id`, `startedAt`, `endedAt`, `status` (`active` | `completed`), `distanceKm`, `durationSec`, `avgSpeed`, `maxSpeed`, `startLat`, `startLng`, `endLat`, `endLng`, `rideMode` (`eco` | `power` | `mixed`), `pointsJson`, `updatedAt`, `deletedAt`.
 2. **`parking_spots`**: `id`, `rideId` (nullable), `lat`, `lng`, `savedAt`, `isAutoSaved`, `note`, `updatedAt`, `deletedAt`.
 3. **`charge_sessions`**: `id`, `startedAt`, `endedAt`, `startPercent`, `endPercent`, `kwh`, `costInr`, `odometerKm` (nullable), `note`, `updatedAt`, `deletedAt`.
 4. **`service_items`**: `id`, `title`, `type`, `dueDate` (nullable), `dueKm` (nullable), `recurrenceDays` (nullable), `recurrenceKm` (nullable), `doneAt` (nullable), `note`, `updatedAt`, `deletedAt`.
 5. **`service_logs`**: `id`, `serviceItemId` (nullable), `title`, `completedAt`, `odometerKm` (nullable), `costInr` (nullable), `note`, `updatedAt`, `deletedAt`.
-6. **`settings`** (synced key-value records): `id` (deterministic UUID or key-based), `key` (unique), `value`, `updatedAt`, `deletedAt`.
+6. **`settings`** (`uq_settings_user_key` per user): `id`, `key`, `value`, `updatedAt`, `deletedAt`.
+7. **`expenses`**: `id`, `date`, `category`, `amountInr`, `odometerKm` (nullable), `note`, `updatedAt`, `deletedAt`.
+8. **`documents`** (Document Vault + `/documents/{id}/file` capped binary upload): `id`, `title`, `docType`, `fileName`, `mimeType`, `fileSize`, `hasRemoteFile`, `expiryDate` (nullable), `note`, `updatedAt`, `deletedAt`.
 
-### 4.3 `POST /sync` Contract
-- **Auth:** `Authorization: Bearer <access_token>` (single owner bootstrapped from `OWNER_USERNAME` / `OWNER_PASSWORD` env vars; `POST /auth/login` returns `accessToken` + `refreshToken`; `POST /auth/refresh` rotates tokens).
+### 4.3 `POST /sync` & Auth Contract
+- **Auth:** `Authorization: Bearer <access_token>` (single owner bootstrapped from `OWNER_USERNAME` / `OWNER_PASSWORD`; public registration disabled by default via `ALLOW_REGISTRATION=false`, optional `REGISTRATION_INVITE_CODE`, login rate-limited, refresh token rotation + `revoked_tokens` table, `/auth/logout` revocation; deployed over HTTPS via Caddy or Tailscale).
+- **Paginated sync:** `POST /sync` returns `serverTime`, `hasMore`, `nextCursor`, and `rejectedIds` plus winning server rows for stale client pushes so local state never silently diverges.
 - **Request:**
   ```json
   {
