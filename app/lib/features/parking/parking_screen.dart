@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/constants.dart';
 import '../../core/formatters.dart';
 import '../../core/geo_utils.dart';
+import '../../core/motion.dart';
+import '../../core/theme.dart';
+import '../../core/widgets/iqube_widgets.dart';
 import '../../providers/app_providers.dart';
 
 class ParkingScreen extends ConsumerStatefulWidget {
@@ -46,91 +48,149 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final iq = context.iq;
     final latestAsync = ref.watch(latestParkingProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Parking Saver'),
-        actions: [
-          IconButton(
-            icon: _loadingPos
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.my_location),
-            onPressed: _refreshCurrentLocation,
-            tooltip: 'Refresh my location',
-          ),
-        ],
-      ),
-      body: latestAsync.when(
-        data: (spot) {
-          if (spot == null) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.local_parking, size: 64),
-                    const SizedBox(height: 12),
-                    const Text('No parking spot saved yet.'),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: () => _saveHere(context),
-                      icon: const Icon(Icons.add_location_alt),
-                      label: const Text('Save Current Parking Spot'),
-                    ),
-                  ],
+      body: SafeArea(
+        bottom: false,
+        child: latestAsync.when(
+          data: (spot) {
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 28),
+              children: [
+                IQubeScreenHeader(
+                  title: 'Parking',
+                  showBack: true,
+                  trailing: IconButton(
+                    icon: _loadingPos
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: iq.accent,
+                            ),
+                          )
+                        : Icon(Icons.my_location, color: iq.text),
+                    onPressed: _refreshCurrentLocation,
+                  ),
                 ),
-              ),
-            );
-          }
 
-          final parkedLatLng = LatLng(spot.lat, spot.lng);
-          final myLatLng = _currentPos != null
-              ? LatLng(_currentPos!.lat, _currentPos!.lng)
-              : null;
-
-          double? distMeters;
-          double? bearingDeg;
-          if (_currentPos != null) {
-            distMeters = GeoUtils.distanceMeters(
-              _currentPos!.lat,
-              _currentPos!.lng,
-              spot.lat,
-              spot.lng,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: spot == null
+                      ? Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: iq.surface,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.location_on_outlined,
+                                size: 48,
+                                color: iq.accent,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'No parking spot saved yet.',
+                                style: TextStyle(color: iq.text, fontSize: 16),
+                              ),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  onPressed: () => _saveHere(context),
+                                  child: const Text('Save current spot'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : _buildSpotContent(context, iq, spot),
+                ),
+              ],
             );
-            bearingDeg = GeoUtils.bearingDegrees(
-              _currentPos!.lat,
-              _currentPos!.lng,
-              spot.lat,
-              spot.lng,
-            );
-          }
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('Error: $e')),
+        ),
+      ),
+    );
+  }
 
-          return Column(
+  Widget _buildSpotContent(
+    BuildContext context,
+    IQubePalette iq,
+    dynamic spot,
+  ) {
+    final parkedLatLng = LatLng(spot.lat, spot.lng);
+    final myLatLng = _currentPos != null
+        ? LatLng(_currentPos!.lat, _currentPos!.lng)
+        : null;
+
+    double? distMeters;
+    double? bearingDeg;
+    if (_currentPos != null) {
+      distMeters = GeoUtils.distanceMeters(
+        _currentPos!.lat,
+        _currentPos!.lng,
+        spot.lat,
+        spot.lng,
+      );
+      bearingDeg = GeoUtils.bearingDegrees(
+        _currentPos!.lat,
+        _currentPos!.lng,
+        spot.lat,
+        spot.lng,
+      );
+    }
+
+    final walkMins =
+        distMeters != null ? math.max(1, (distMeters / 75).round()) : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'SAVED ${AppFormatters.formatDateTime(spot.savedAt).toUpperCase()}',
+          style: TextStyle(
+            color: iq.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Unified Figma Parking Card (Map + Details)
+        Container(
+          decoration: BoxDecoration(
+            color: iq.surface,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              SizedBox(
+                height: 260,
                 child: FlutterMap(
                   options: MapOptions(
                     initialCenter: parkedLatLng,
                     initialZoom: 16,
                   ),
                   children: [
-                    TileLayer(
-                      urlTemplate: AppConstants.osmTileUrl,
-                      userAgentPackageName: AppConstants.osmUserAgent,
-                    ),
+                    const IQubeThemedTileLayer(),
                     if (myLatLng != null)
                       PolylineLayer(
                         polylines: [
                           Polyline(
                             points: [myLatLng, parkedLatLng],
-                            strokeWidth: 3,
-                            color: Theme.of(context).colorScheme.primary,
+                            strokeWidth: 3.0,
+                            color: iq.accent,
                           ),
                         ],
                       ),
@@ -140,21 +200,23 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
                           point: parkedLatLng,
                           width: 44,
                           height: 44,
-                          child: const Icon(
-                            Icons.electric_scooter,
-                            color: Colors.red,
-                            size: 36,
+                          child: Icon(
+                            Icons.location_on_rounded,
+                            color: iq.accent,
+                            size: 38,
                           ),
                         ),
                         if (myLatLng != null)
                           Marker(
                             point: myLatLng,
-                            width: 32,
-                            height: 32,
-                            child: const Icon(
-                              Icons.person_pin_circle,
-                              color: Colors.blue,
-                              size: 32,
+                            width: 14,
+                            height: 14,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: iq.good,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: iq.text, width: 2),
+                              ),
                             ),
                           ),
                       ],
@@ -163,83 +225,100 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (_locError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          _locError!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+                    InkWell(
+                      onTap: () => _editNote(context, spot.id, spot.note),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.location_on_outlined,
+                            color: iq.accent,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              spot.note != null && spot.note!.isNotEmpty
+                                  ? spot.note!
+                                  : 'Parked scooter',
+                              style: TextStyle(
+                                color: iq.text,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.edit_outlined,
+                            size: 18,
+                            color: iq.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${spot.lat.toStringAsFixed(5)}, ${spot.lng.toStringAsFixed(5)}'
+                      '${bearingDeg != null ? ' · ${GeoUtils.cardinalDirection(bearingDeg)} (${bearingDeg.round()}°)' : ''}',
+                      style: TextStyle(
+                        color: iq.textSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    if (distMeters != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        distMeters >= 1000
+                            ? '${(distMeters / 1000).toStringAsFixed(2)} km · $walkMins min walk'
+                            : '${distMeters.round()} m · $walkMins min walk',
+                        style: tabularStyle(
+                          TextStyle(
+                            color: iq.text,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
-                    if (distMeters != null && bearingDeg != null)
-                      Card(
-                        child: ListTile(
-                          leading: Transform.rotate(
-                            angle: bearingDeg * math.pi / 180.0,
-                            child: const Icon(Icons.navigation, size: 32),
-                          ),
-                          title: Text(
-                            distMeters >= 1000
-                                ? '${(distMeters / 1000).toStringAsFixed(2)} km away'
-                                : '${distMeters.round()} m away',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          subtitle: Text(
-                            'Head ${GeoUtils.cardinalDirection(bearingDeg)} '
-                            '(${bearingDeg.round()}° straight line)',
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Saved ${AppFormatters.formatDateTime(spot.savedAt)}'
-                            '${spot.note != null && spot.note!.isNotEmpty ? ' · ${spot.note}' : ''}',
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.edit_note),
-                          onPressed: () => _editNote(context, spot.id, spot.note),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: () => _saveHere(context),
-                            icon: const Icon(Icons.add_location_alt),
-                            label: const Text('Save Here'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => _openInMaps(spot.lat, spot.lng),
-                            icon: const Icon(Icons.directions_walk),
-                            label: const Text('Open in Maps'),
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
                   ],
                 ),
               ),
             ],
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-      ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        if (_locError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              _locError!,
+              style: TextStyle(color: iq.danger, fontSize: 13),
+            ),
+          ),
+
+        ScaleOnTap(
+          child: FilledButton(
+            onPressed: () => _openInMaps(spot.lat, spot.lng),
+            child: const Text('Navigate to scooter'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton(
+          onPressed: () => _saveHere(context),
+          child: const Text('Update spot to here'),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          spot.isAutoSaved == true
+              ? 'Saved automatically when your ride ended.'
+              : 'Saved manually from iQube Cockpit.',
+          style: TextStyle(color: iq.textSecondary, fontSize: 13),
+        ),
+      ],
     );
   }
 
@@ -250,11 +329,13 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
       await ref.read(parkingRepositoryProvider).saveParking(
             lat: pos.lat,
             lng: pos.lng,
+            isAutoSaved: false,
           );
       await ref.read(syncControllerProvider.notifier).refreshStatus();
-      if (mounted) setState(() => _currentPos = pos);
+      AppHaptics.celebrate();
+      setState(() => _currentPos = pos);
       messenger.showSnackBar(
-        const SnackBar(content: Text('Updated parking spot!')),
+        const SnackBar(content: Text('Parking spot updated!')),
       );
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Error: $e')));
@@ -263,18 +344,18 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
 
   Future<void> _editNote(
     BuildContext context,
-    String spotId,
+    String id,
     String? currentNote,
   ) async {
     final ctrl = TextEditingController(text: currentNote ?? '');
-    final note = await showDialog<String>(
+    final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Parking Note'),
         content: TextField(
           controller: ctrl,
           decoration: const InputDecoration(
-            hintText: 'e.g., Pillar B4, Gate 2',
+            hintText: 'e.g. Basement B2 Pillar 14',
           ),
         ),
         actions: [
@@ -289,21 +370,16 @@ class _ParkingScreenState extends ConsumerState<ParkingScreen> {
         ],
       ),
     );
-    if (note != null) {
-      await ref.read(parkingRepositoryProvider).updateNote(spotId, note);
+    if (saved != null) {
+      await ref.read(parkingRepositoryProvider).updateNote(id, saved);
       await ref.read(syncControllerProvider.notifier).refreshStatus();
     }
   }
 
   Future<void> _openInMaps(double lat, double lng) async {
-    final uri = Uri.parse('geo:$lat,$lng?q=$lat,$lng(TVS+iQube)');
+    final uri = Uri.parse('geo:$lat,$lng?q=$lat,$lng(TVS iQube)');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      final webUri = Uri.parse(
-        'https://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=17/$lat/$lng',
-      );
-      await launchUrl(webUri, mode: LaunchMode.externalApplication);
     }
   }
 }

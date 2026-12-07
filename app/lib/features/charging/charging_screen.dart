@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/formatters.dart';
 import '../../core/motion.dart';
+import '../../core/theme.dart';
+import '../../core/widgets/iqube_widgets.dart';
 import '../../providers/app_providers.dart';
 
 class ChargingScreen extends ConsumerWidget {
@@ -10,6 +13,7 @@ class ChargingScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final iq = context.iq;
     final chargesAsync = ref.watch(chargeSessionsProvider);
     final fleet = ref.watch(fleetStatsProvider);
     final eta = ref.watch(chargeEtaProvider);
@@ -19,216 +23,253 @@ class ChargingScreen extends ConsumerWidget {
     final currentPct = bt.liveBatteryPercent ??
         (settings?.estimatedSocPercent.round() ?? 80);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Charging Log')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddChargeSheet(context, ref),
-        icon: const Icon(Icons.bolt),
-        label: const Text('Log Charge'),
-      ),
-      body: chargesAsync.when(
+    final fullAt = DateTime.now().add(eta.etaTo100);
+    final fullAtStr = currentPct >= 100
+        ? 'Charged'
+        : 'Full at ${DateFormat('HH:mm').format(fullAt)}';
+
+    final latestSession =
+        chargesAsync.valueOrNull?.isNotEmpty == true ? chargesAsync.valueOrNull!.first : null;
+    final estRangeAdded = ((100 - currentPct) *
+            (settings?.kmPerPercentMixed ?? 0.92))
+        .round()
+        .clamp(0, 120);
+    final estEnergyKwh = latestSession?.kwh ??
+        (((100 - currentPct) / 100.0) *
+                (settings?.batteryCapacityKwh ?? 3.4) /
+                (settings?.chargerEfficiency ?? 0.88));
+
+    return SafeArea(
+      bottom: false,
+      child: chargesAsync.when(
         data: (sessions) {
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+            padding: const EdgeInsets.only(bottom: 28),
             children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _SummaryMetric(
-                        label: 'Total Spend',
-                        value: AppFormatters.formatCurrency(
-                          fleet.totalChargeCostInr,
-                        ),
-                      ),
-                      _SummaryMetric(
-                        label: 'Energy',
-                        value: '${fleet.totalChargeKwh.toStringAsFixed(1)} kWh',
-                      ),
-                      _SummaryMetric(
-                        label: 'Cost / km',
-                        value: fleet.costPerKmInr != null
-                            ? '₹${fleet.costPerKmInr!.toStringAsFixed(2)}'
-                            : '—',
-                      ),
-                    ],
+              IQubeScreenHeader(
+                title: 'Charging',
+                trailing: IconButton(
+                  tooltip: 'Notify at 80% / 100%',
+                  onPressed: () => _scheduleChargeAlarmDialog(
+                    context,
+                    ref,
+                    currentPct,
+                    eta.etaTo80,
+                    eta.etaTo100,
+                  ),
+                  icon: Icon(
+                    eta.isChargingLive
+                        ? Icons.battery_charging_full_rounded
+                        : Icons.notifications_active_outlined,
+                    color: eta.isChargingLive ? iq.good : iq.text,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
 
-              // Live Charge Speed & Time to 80% / 100%
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              if (eta.isChargingLive) ...[
-                                PulseDot(
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Text(
-                                eta.isChargingLive
-                                    ? 'Charging Live ($currentPct%)'
-                                    : 'Charge Time Estimator ($currentPct%)',
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                            ],
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Status row: Charging pill + Full at time
+                    Row(
+                      children: [
+                        IQubeStatusPill(
+                          label: eta.isChargingLive ? 'Charging' : 'Ready',
+                          dotColor: eta.isChargingLive ? iq.good : iq.textSecondary,
+                          pulse: eta.isChargingLive,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            fullAtStr,
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              color: iq.textSecondary,
+                              fontSize: 13,
+                              height: 20 / 13,
+                            ),
                           ),
-                          Text(
-                            '${eta.ratePctPerHour.toStringAsFixed(1)}%/hr',
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween<double>(
-                            begin: 0,
-                            end: (currentPct / 100.0).clamp(0.0, 1.0),
-                          ),
-                          duration: const Duration(milliseconds: 650),
-                          curve: Curves.easeOutCubic,
-                          builder: (_, v, _) => LinearProgressIndicator(
-                            value: v,
-                            minHeight: 8,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 224px Charge Ring Instrument in --good (#4A9C7E)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: IQubeInstrumentRing(
+                          progress: (currentPct / 100.0).clamp(0.05, 1.0),
+                          primaryValue: '$currentPct%',
+                          animateNumericValue: currentPct.toDouble(),
+                          numericSuffix: '%',
+                          subtitle: 'battery',
+                          sweepColor: currentPct <= 20 ? iq.danger : iq.good,
+                          onTap: () => _scheduleChargeAlarmDialog(
+                            context,
+                            ref,
+                            currentPct,
+                            eta.etaTo80,
+                            eta.etaTo100,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _SummaryMetric(
-                            label: 'To 80%',
-                            value: currentPct >= 80
-                                ? 'Ready'
-                                : AppFormatters.formatDuration(
-                                    eta.etaTo80.inSeconds,
-                                  ),
-                          ),
-                          _SummaryMetric(
-                            label: 'To 100%',
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 3-column Estimates (Time remaining, Range added, Energy)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: IQubeStatColumn(
+                            label: 'Time remaining',
                             value: currentPct >= 100
                                 ? 'Full'
                                 : AppFormatters.formatDuration(
                                     eta.etaTo100.inSeconds,
                                   ),
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              if (healthMonths.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Monthly Battery Health & Cycles',
-                          style: Theme.of(context).textTheme.titleSmall,
                         ),
-                        const SizedBox(height: 8),
-                        ...healthMonths.take(4).map(
-                              (m) => Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(m.monthKey),
-                                    Text(
-                                      '${m.distanceKm.toStringAsFixed(1)} km · '
-                                      '${m.cycles.toStringAsFixed(1)} cyc'
-                                      '${m.estimatedFullRangeKm != null ? ' · ~${m.estimatedFullRangeKm!.round()} km/100%' : ''}',
-                                      style:
-                                          Theme.of(context).textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: IQubeStatColumn(
+                            label: 'To full',
+                            value: '+$estRangeAdded km',
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: IQubeStatColumn(
+                            label: 'Energy',
+                            value: '${estEnergyKwh.toStringAsFixed(1)} kWh',
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              if (sessions.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(
-                      child: Text('No charging sessions logged yet.'),
-                    ),
-                  ),
-                )
-              else
-                ...List.generate(sessions.length, (index) {
-                  final s = sessions[index];
-                  final gained = s.endPercent - s.startPercent;
-                  double? sessionCostPerKm;
-                  if (s.odometerKm != null &&
-                      s.costInr != null &&
-                      index + 1 < sessions.length) {
-                    final prev = sessions[index + 1];
-                    if (prev.odometerKm != null &&
-                        s.odometerKm! > prev.odometerKm!) {
-                      sessionCostPerKm =
-                          s.costInr! / (s.odometerKm! - prev.odometerKm!);
-                    }
-                  }
+                    const SizedBox(height: 12),
 
-                  return Card(
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        child: Text('+$gained%'),
-                      ),
-                      title: Text(
-                        '${s.startPercent}% → ${s.endPercent}% · '
-                        '${AppFormatters.formatCurrency(s.costInr ?? 0)}',
-                      ),
-                      subtitle: Text(
-                        [
-                          AppFormatters.formatDateTime(s.startedAt),
-                          if (s.kwh != null) '${s.kwh!.toStringAsFixed(2)} kWh',
-                          if (sessionCostPerKm != null)
-                            '₹${sessionCostPerKm.toStringAsFixed(2)}/km',
-                          if (s.note != null && s.note!.isNotEmpty) s.note!,
-                        ].join(' · '),
-                      ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () async {
-                          await ref
-                              .read(chargeRepositoryProvider)
-                              .softDelete(s.id);
-                          await ref
-                              .read(syncControllerProvider.notifier)
-                              .refreshStatus();
-                        },
-                      ),
+                    // History heading + "+ Add" Figma button
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Recent sessions',
+                            style: TextStyle(
+                              color: iq.text,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
+                              height: 28 / 20,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _showAddChargeSheet(context, ref),
+                          child: Text(
+                            '+ Add',
+                            style: TextStyle(
+                              color: iq.accent,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  );
-                }),
+                    const SizedBox(height: 6),
+
+                    if (sessions.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: iq.surface,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          'No charging sessions yet — tap + Add after plugging in.',
+                          style: TextStyle(color: iq.textSecondary, fontSize: 13),
+                        ),
+                      )
+                    else
+                      for (var index = 0; index < sessions.length; index++)
+                        _SessionRow(
+                          key: ValueKey(sessions[index].id),
+                          title:
+                              '${DateFormat('dd MMM').format(sessions[index].startedAt.toLocal())} · ${sessions[index].note?.isNotEmpty == true ? sessions[index].note! : 'Home'}',
+                          subtitle: [
+                            if (sessions[index].kwh != null)
+                              '${sessions[index].kwh!.toStringAsFixed(1)} kWh',
+                            '${sessions[index].startPercent}% → ${sessions[index].endPercent}%',
+                            if (sessions[index].costInr != null)
+                              AppFormatters.formatCurrency(
+                                sessions[index].costInr!,
+                              ),
+                          ].join(' · '),
+                          onDelete: () async {
+                            await ref
+                                .read(chargeRepositoryProvider)
+                                .softDelete(sessions[index].id);
+                            await ref
+                                .read(syncControllerProvider.notifier)
+                                .refreshStatus();
+                          },
+                        ),
+
+                    if (healthMonths.isNotEmpty || fleet.totalChargeKwh > 0) ...[
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: iq.surface,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Fleet & Battery Health',
+                              style: TextStyle(
+                                color: iq.text,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: IQubeStatColumn(
+                                    label: 'Total energy',
+                                    value:
+                                        '${fleet.totalChargeKwh.toStringAsFixed(1)} kWh',
+                                  ),
+                                ),
+                                Expanded(
+                                  child: IQubeStatColumn(
+                                    label: 'Total spend',
+                                    value: AppFormatters.formatCurrency(
+                                      fleet.totalChargeCostInr,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: IQubeStatColumn(
+                                    label: 'Cost / km',
+                                    value: fleet.costPerKmInr != null
+                                        ? '₹${fleet.costPerKmInr!.toStringAsFixed(2)}'
+                                        : '—',
+                                    valueColor: iq.good,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           );
         },
@@ -236,6 +277,61 @@ class ChargingScreen extends ConsumerWidget {
         error: (e, _) => Center(child: Text('Error: $e')),
       ),
     );
+  }
+
+  Future<void> _scheduleChargeAlarmDialog(
+    BuildContext context,
+    WidgetRef ref,
+    int currentPct,
+    Duration eta80,
+    Duration eta100,
+  ) async {
+    final target = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Charge Completion Alarm'),
+        content: Text(
+          currentPct >= 100
+              ? 'Battery is already estimated at 100%.'
+              : 'Schedule a local phone alert when charging reaches your target (works even outside Bluetooth range):',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          if (currentPct < 80)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 80),
+              child: Text(
+                '80% (${AppFormatters.formatDuration(eta80.inSeconds)})',
+              ),
+            ),
+          if (currentPct < 100)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 100),
+              child: Text(
+                '100% (${AppFormatters.formatDuration(eta100.inSeconds)})',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (target == null) return;
+    final delay = target == 80 ? eta80 : eta100;
+    await ref.read(notificationServiceProvider).scheduleChargingAlarm(
+          delay: delay,
+          targetPercent: target,
+        );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Alarm set for ~$target% (${AppFormatters.formatDuration(delay.inSeconds)}).',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _showAddChargeSheet(
@@ -283,24 +379,65 @@ class ChargingScreen extends ConsumerWidget {
   }
 }
 
-class _SummaryMetric extends StatelessWidget {
-  const _SummaryMetric({required this.label, required this.value});
-  final String label;
-  final String value;
+class _SessionRow extends StatelessWidget {
+  const _SessionRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onDelete,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+    final iq = context.iq;
+    return StaggeredEntrance(
+      delayMs: 40,
+      child: InkWell(
+        onLongPress: onDelete,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: iq.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: iq.textSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              IconButton(
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: iq.textSecondary,
+                ),
+                onPressed: onDelete,
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -333,12 +470,12 @@ class _AddChargeSheet extends StatefulWidget {
 }
 
 class _AddChargeSheetState extends State<_AddChargeSheet> {
-  final _startCtrl = TextEditingController(text: '20');
-  final _endCtrl = TextEditingController(text: '80');
+  final _startCtrl = TextEditingController(text: '32');
+  final _endCtrl = TextEditingController(text: '78');
   final _kwhCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
   final _odoCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController(text: 'Home');
 
   @override
   void initState() {
@@ -374,54 +511,80 @@ class _AddChargeSheetState extends State<_AddChargeSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final iq = context.iq;
     final s = int.tryParse(_startCtrl.text) ?? 0;
     final e = int.tryParse(_endCtrl.text) ?? 0;
     final gained = e - s;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+    return Container(
+      decoration: BoxDecoration(
+        color: iq.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        12,
+        24,
+        MediaQuery.of(context).viewInsets.bottom + 28,
       ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Log Charge Session',
-              style: Theme.of(context).textTheme.titleLarge,
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: iq.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Add charging session',
+                    style: TextStyle(
+                      color: iq.text,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: Icon(Icons.close_rounded, color: iq.textSecondary),
+                ),
+              ],
+            ),
+            Text(
+              'Keep your energy and running costs in sync.',
+              style: TextStyle(color: iq.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 18),
             Row(
               children: [
                 Expanded(
                   child: TextField(
-                    controller: _startCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Start %'),
-                    onChanged: (_) => _recalculate(),
+                    controller: _noteCtrl,
+                    decoration: const InputDecoration(labelText: 'Location'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
-                    controller: _endCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'End %'),
-                    onChanged: (_) => _recalculate(),
+                    controller: _odoCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration:
+                        const InputDecoration(labelText: 'Odometer km'),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              gained > 0
-                  ? 'Gained: +$gained% · Rate ₹${widget.electricityRateInr}/kWh'
-                  : 'End % must exceed Start %',
-              style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
             Row(
@@ -431,7 +594,8 @@ class _AddChargeSheetState extends State<_AddChargeSheet> {
                     controller: _kwhCtrl,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'kWh used'),
+                    decoration:
+                        const InputDecoration(labelText: 'Energy added (kWh)'),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -440,30 +604,42 @@ class _AddChargeSheetState extends State<_AddChargeSheet> {
                     controller: _costCtrl,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Cost (₹)'),
+                    decoration:
+                        const InputDecoration(labelText: 'Total cost (₹)'),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _odoCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Odometer km (optional)',
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _startCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'Battery before %'),
+                    onChanged: (_) => _recalculate(),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _endCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'Battery after %'),
+                    onChanged: (_) => _recalculate(),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _noteCtrl,
-              decoration: const InputDecoration(labelText: 'Note (optional)'),
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             FilledButton(
               onPressed: gained <= 0
                   ? null
                   : () async {
+                      AppHaptics.celebrate();
                       final kwh = double.tryParse(_kwhCtrl.text) ?? 0.0;
                       final cost = double.tryParse(_costCtrl.text) ?? 0.0;
                       final odo = double.tryParse(_odoCtrl.text);
@@ -480,7 +656,7 @@ class _AddChargeSheetState extends State<_AddChargeSheet> {
                       );
                       if (context.mounted) Navigator.pop(context);
                     },
-              child: const Text('Save Charge'),
+              child: const Text('Save session'),
             ),
           ],
         ),

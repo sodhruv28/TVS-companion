@@ -143,4 +143,41 @@ class NotificationService {
       notificationDetails: details,
     );
   }
+
+  Future<void> scheduleChargingAlarm({
+    required Duration delay,
+    required int targetPercent,
+  }) async {
+    await init();
+    final safeDelay = delay.inSeconds < 5 ? const Duration(seconds: 5) : delay;
+    final scheduled = tz.TZDateTime.now(tz.local).add(safeDelay);
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'iqube_charge_alarms',
+        'Charging Alerts',
+        channelDescription: 'Estimated 80% and 100% charge completion alerts',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+    try {
+      await _plugin.zonedSchedule(
+        id: 4400 + targetPercent,
+        title: 'iQube ~ $targetPercent% Charged',
+        body: 'Estimated $targetPercent% battery reached — check or unplug charger.',
+        scheduledDate: scheduled,
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+    } catch (_) {
+      await _plugin.zonedSchedule(
+        id: 4400 + targetPercent,
+        title: 'iQube ~ $targetPercent% Charged',
+        body: 'Estimated $targetPercent% battery reached — check or unplug charger.',
+        scheduledDate: scheduled,
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+    }
+  }
 }

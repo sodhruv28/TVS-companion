@@ -193,9 +193,56 @@ class _StaggeredEntranceState extends State<StaggeredEntrance>
 
   @override
   Widget build(BuildContext context) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) return widget.child;
     return FadeTransition(
       opacity: _opacity,
       child: SlideTransition(position: _slide, child: widget.child),
+    );
+  }
+}
+
+/// Figma Fade-Through transition between top-level navigation destinations.
+/// Outgoing fades out quickly; incoming fades & scales smoothly from 0.96 -> 1.0.
+class IQubeFadeThrough extends StatelessWidget {
+  const IQubeFadeThrough({
+    super.key,
+    required this.activeKey,
+    required this.child,
+  });
+
+  final Object activeKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce) {
+      return KeyedSubtree(key: ValueKey(activeKey), child: child);
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 160),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) {
+        final fade = CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0.18, 1.0, curve: Curves.easeOut),
+        );
+        final scale = Tween<double>(begin: 0.96, end: 1.0).animate(
+          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+        );
+        return FadeTransition(
+          opacity: fade,
+          child: ScaleTransition(scale: scale, child: child),
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey(activeKey),
+        child: child,
+      ),
     );
   }
 }
